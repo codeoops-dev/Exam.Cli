@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
 use tracing::{debug, info};
 
 /// Basic host identification metadata included in diagnostics and audit context.

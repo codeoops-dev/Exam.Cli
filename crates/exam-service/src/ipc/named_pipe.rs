@@ -11,8 +11,12 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{watch, Semaphore};
-use tracing::{debug, error, info, warn};
+use tokio::sync::watch;
+#[cfg(windows)]
+use tokio::sync::Semaphore;
+#[cfg(windows)]
+use tracing::{error, info};
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::coordinator::SessionCoordinator;

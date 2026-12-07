@@ -25,9 +25,11 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 /// Win32 `ERROR_FILE_NOT_FOUND` (2): named pipe does not exist (service offline).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const ERROR_FILE_NOT_FOUND: i32 = 2;
 
 /// Win32 `ERROR_ACCESS_DENIED` (5): caller lacks permission to open the pipe.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const ERROR_ACCESS_DENIED: i32 = 5;
 
 /// Win32 `ERROR_PIPE_BUSY` (231): all pipe instances are currently busy.
@@ -40,7 +42,9 @@ pub struct ClientConfig {
     pub pipe_name: String,
     pub connect_timeout: Duration,
     pub io_timeout: Duration,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub initial_retry_delay: Duration,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub max_retry_delay: Duration,
 }
 

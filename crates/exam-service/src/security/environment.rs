@@ -123,6 +123,7 @@ pub struct WindowsEnvironmentProbe;
 
 impl EnvironmentProbe for WindowsEnvironmentProbe {
     fn check_environment(&self) -> Result<(), Vec<EnvironmentViolation>> {
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut violations = Vec::new();
 
         #[cfg(windows)]
@@ -164,6 +165,7 @@ pub struct LinuxEnvironmentProbe;
 #[cfg(target_os = "linux")]
 impl EnvironmentProbe for LinuxEnvironmentProbe {
     fn check_environment(&self) -> Result<(), Vec<EnvironmentViolation>> {
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut violations = Vec::new();
 
         // 1. DMI hardware strings
@@ -224,6 +226,7 @@ pub struct MacOsEnvironmentProbe;
 #[cfg(target_os = "macos")]
 impl EnvironmentProbe for MacOsEnvironmentProbe {
     fn check_environment(&self) -> Result<(), Vec<EnvironmentViolation>> {
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut violations = Vec::new();
 
         // 1. CPU hypervisor flag via sysctl
