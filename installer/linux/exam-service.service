@@ -1,0 +1,30 @@
+[Unit]
+Description=Exam.Cli Secure Offline Exam Service
+Documentation=https://github.com/exam-cli/exam-cli
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/local/bin/exam-service --config /etc/exam-cli/config.json
+Restart=on-failure
+RestartSec=5s
+StartLimitIntervalSec=300
+StartLimitBurst=5
+RuntimeDirectory=exam-cli
+RuntimeDirectoryMode=0755
+StateDirectory=exam-cli
+StateDirectoryMode=0700
+LogsDirectory=exam-cli
+LogsDirectoryMode=0700
+UMask=0077
+PrivateTmp=true
+ProtectKernelLogs=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

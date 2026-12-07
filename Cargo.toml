@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/exam-domain",
+    "crates/exam-protocol",
+    "crates/exam-cli",
+    "crates/exam-service",
+    "crates/exam-admin",
+]

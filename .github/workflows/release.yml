@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-release:
+    name: Build Release (${{ matrix.target_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target_name: windows
+            ext: ".exe"
+          - os: ubuntu-latest
+            target_name: linux
+            ext: ""
+          - os: macos-latest
+            target_name: macos
+            ext: ""
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Compute official build ID
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_ID="OFFICIAL-${GITHUB_REF_NAME}-${GITHUB_SHA::8}"
+          echo "EXAM_OFFICIAL_BUILD_ID=${BUILD_ID}" >> "$GITHUB_ENV"
+          echo "Using EXAM_OFFICIAL_BUILD_ID=${BUILD_ID}"
+
+      - name: Build official release binaries
+        run: cargo build --workspace --release
+
+      - name: Package binaries & compute SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXT="${{ matrix.ext }}"
+          OS_NAME="${{ matrix.target_name }}"
+          DIST_DIR="dist"
+          mkdir -p "$DIST_DIR"
+
+          for bin in exam-service exam-cli exam-admin; do
+            cp "target/release/${bin}${EXT}" "${DIST_DIR}/${bin}${EXT}"
+          done
+
+          printf '%s\n' "${EXAM_OFFICIAL_BUILD_ID}" > "${DIST_DIR}/BUILD_ID.txt"
+
+          (
+            cd "$DIST_DIR"
+            SUM_FILE="SHA256SUMS-${OS_NAME}.txt"
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "exam-service${EXT}" "exam-cli${EXT}" "exam-admin${EXT}" > "$SUM_FILE"
+            else
+              shasum -a 256 "exam-service${EXT}" "exam-cli${EXT}" "exam-admin${EXT}" > "$SUM_FILE"
+            fi
+            cat "$SUM_FILE"
+          )
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: exam-cli-${{ matrix.target_name }}-${{ github.ref_name }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90

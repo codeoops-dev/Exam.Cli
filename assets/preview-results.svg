@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" width="920" height="420" role="img" aria-label="Organizer Verification and Student Result Report Preview">
+  <defs>
+    <linearGradient id="leftBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="rightBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="scoreGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+  </defs>
+
+  <!-- LEFT PANEL: Organizer exam-admin verify-bundle -->
+  <g>
+    <rect x="2" y="2" width="446" height="416" rx="14" fill="url(#leftBg)" stroke="#334155" stroke-width="1.5"/>
+    <path d="M2 16 A14 14 0 0 1 16 2 H434 A14 14 0 0 1 448 16 V38 H2 Z" fill="#1E293B"/>
+    <line x1="2" y1="38" x2="448" y2="38" stroke="#334155" stroke-width="1"/>
+    <circle cx="22" cy="20" r="5.5" fill="#EF4444"/>
+    <circle cx="40" cy="20" r="5.5" fill="#F59E0B"/>
+    <circle cx="58" cy="20" r="5.5" fill="#10B981"/>
+    <text x="236" y="24" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" fill="#94A3B8">
+      Organizer · exam-admin verify-bundle
+    </text>
+
+    <g font-family="'JetBrains Mono', 'Cascadia Code', Consolas, monospace" font-size="12">
+      <text x="20" y="66" fill="#818CF8">$</text>
+      <text x="34" y="66" fill="#F8FAFC" font-weight="600">exam-admin verify-bundle \</text>
+      <text x="34" y="84" fill="#CBD5E1">--bundle student-01_PY-202.exambundle \</text>
+      <text x="34" y="102" fill="#CBD5E1">--bundle-key x25519_private.b64 \</text>
+      <text x="34" y="120" fill="#CBD5E1">--expected-build-id OFFICIAL-v1.0.0</text>
+
+      <!-- Passed Banner -->
+      <rect x="20" y="138" width="408" height="36" rx="8" fill="#052E16" stroke="#10B981" stroke-width="1.2"/>
+      <text x="36" y="161" fill="#6EE7B7" font-size="13.5" font-weight="700">✓ VERIFICATION PASSED</text>
+      <text x="280" y="160" fill="#A7F3D0" font-size="11">EXIT CODE 0</text>
+
+      <!-- Attestation Checklist -->
+      <text x="20" y="200" fill="#94A3B8" font-weight="700">CRYPTOGRAPHIC &amp; ATTESTATION CHECKS</text>
+      <line x1="20" y1="208" x2="428" y2="208" stroke="#1E293B" stroke-width="1"/>
+
+      <text x="20" y="230" fill="#34D399">[OK]</text>
+      <text x="58" y="230" fill="#E2E8F0">Cipher: X25519 + AES-256-GCM (v2)</text>
+
+      <text x="20" y="252" fill="#34D399">[OK]</text>
+      <text x="58" y="252" fill="#E2E8F0">AAD Binding: session:PY-202:student-01</text>
+
+      <text x="20" y="274" fill="#34D399">[OK]</text>
+      <text x="58" y="274" fill="#E2E8F0">Manifest SHA-256 &amp; packaging_order</text>
+
+      <text x="20" y="296" fill="#34D399">[OK]</text>
+      <text x="58" y="296" fill="#E2E8F0">audit.jsonl hash-chain: 14 entries valid</text>
+
+      <text x="20" y="318" fill="#34D399">[OK]</text>
+      <text x="58" y="318" fill="#E2E8F0">Build ID: OFFICIAL-v1.0.0 (matched)</text>
+
+      <text x="20" y="340" fill="#34D399">[OK]</text>
+      <text x="58" y="340" fill="#E2E8F0">Lockdown: ENFORCED · Anti-VM: PASSED</text>
+
+      <text x="20" y="362" fill="#34D399">[OK]</text>
+      <text x="58" y="362" fill="#E2E8F0">Clock Tampering: NONE</text>
+
+      <rect x="20" y="378" width="408" height="24" rx="5" fill="#1E293B"/>
+      <text x="32" y="394" fill="#94A3B8" font-size="11">Extracted 2 files -&gt; ./verified/student-01/</text>
+    </g>
+  </g>
+
+  <!-- RIGHT PANEL: Student exam-cli result HTML report -->
+  <g transform="translate(470, 0)">
+    <rect x="2" y="2" width="446" height="416" rx="14" fill="url(#rightBg)" stroke="#334155" stroke-width="1.5"/>
+    <path d="M2 16 A14 14 0 0 1 16 2 H434 A14 14 0 0 1 448 16 V38 H2 Z" fill="#1E293B"/>
+    <line x1="2" y1="38" x2="448" y2="38" stroke="#334155" stroke-width="1"/>
+    <text x="225" y="24" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" fill="#94A3B8">
+      Student · exam-cli result --format html
+    </text>
+
+    <!-- Report Header Card -->
+    <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+      <rect x="22" y="56" width="404" height="142" rx="12" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+
+      <rect x="38" y="72" width="74" height="22" rx="11" fill="#065F46"/>
+      <text x="75" y="87" text-anchor="middle" font-size="11" font-weight="700" fill="#6EE7B7">PASSED</text>
+
+      <rect x="120" y="72" width="84" height="22" rx="11" fill="#1E1B4B" stroke="#6366F1" stroke-opacity="0.6"/>
+      <text x="162" y="87" text-anchor="middle" font-size="10.5" font-weight="700" fill="#A5B4FC">HISTORY</text>
+
+      <rect x="316" y="72" width="96" height="22" rx="6" fill="#1E293B"/>
+      <text x="364" y="87" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10.5" fill="#CBD5E1">RCPT-C269AAFA</text>
+
+      <text x="38" y="122" font-size="18" font-weight="700" fill="#F8FAFC">Python Data Structures</text>
+      <text x="38" y="142" font-size="12.5" fill="#94A3B8">Exam ID: PY-202 · Candidate: student-01</text>
+
+      <!-- Big Score -->
+      <text x="38" y="182" font-size="34" font-weight="800" fill="url(#scoreGrad)">95</text>
+      <text x="86" y="182" font-size="18" font-weight="600" fill="#64748B">/ 100</text>
+
+      <!-- Ed25519 Verified Chip -->
+      <rect x="258" y="160" width="154" height="24" rx="12" fill="#064E3B" stroke="#10B981" stroke-opacity="0.5"/>
+      <text x="335" y="176" text-anchor="middle" font-size="11" font-weight="600" fill="#6EE7B7">Ed25519 Signed Result</text>
+
+      <!-- Feedback Box -->
+      <rect x="22" y="212" width="404" height="82" rx="10" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+      <text x="38" y="234" font-size="11" font-weight="700" fill="#818CF8" letter-spacing="0.6">EXAMINER FEEDBACK</text>
+      <text x="38" y="256" font-size="13" fill="#E2E8F0">Excellent O(n log n) solution and clean edge-case</text>
+      <text x="38" y="275" font-size="13" fill="#E2E8F0">handling. All automated grading tests passed.</text>
+
+      <!-- Local History Metadata -->
+      <rect x="22" y="308" width="404" height="90" rx="10" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+      <text x="38" y="330" font-size="11" font-weight="700" fill="#94A3B8" letter-spacing="0.6">PERSISTENT LOCAL HISTORY</text>
+      <text x="38" y="352" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" fill="#CBD5E1">Cached in: state/result_history.json</text>
+      <text x="38" y="372" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" fill="#94A3B8">Export formats: table · json · csv · html</text>
+      <text x="38" y="390" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" fill="#34D399">Offline-accessible anytime via 'exam-cli result'</text>
+    </g>
+  </g>
+</svg>

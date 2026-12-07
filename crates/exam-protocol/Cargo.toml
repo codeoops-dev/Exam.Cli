@@ -1,0 +1,12 @@
+[package]
+name = "exam-protocol"
+version = "0.1.0"
+edition = "2021"
+description = "IPC communication protocol contract between exam-cli and exam-service."
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+uuid = { version = "1.0", features = ["v4", "serde"] }

@@ -1,0 +1,11 @@
+# Rust build artifacts
+/target
+**/target/
+
+# Temporary test and runtime artifacts
+*.tmp
+*.bak
+*.log
+*.enc
+.DS_Store
+Thumbs.db

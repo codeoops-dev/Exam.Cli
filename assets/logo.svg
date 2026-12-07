@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 160" width="512" height="160" role="img" aria-label="Exam.Cli Logo">
+  <defs>
+    <linearGradient id="bgCard" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="55%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <filter id="softGlow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#4F46E5" flood-opacity="0.32"/>
+    </filter>
+  </defs>
+
+  <!-- Outer Rounded Banner (crisp on both GitHub light & dark themes) -->
+  <rect x="4" y="4" width="504" height="152" rx="24" fill="url(#bgCard)" stroke="#334155" stroke-width="1.5"/>
+
+  <!-- Subtle Grid Dots -->
+  <g fill="#334155" opacity="0.45">
+    <circle cx="460" cy="30" r="2"/>
+    <circle cx="476" cy="30" r="2"/>
+    <circle cx="492" cy="30" r="2"/>
+    <circle cx="460" cy="46" r="2"/>
+    <circle cx="476" cy="46" r="2"/>
+    <circle cx="492" cy="46" r="2"/>
+  </g>
+
+  <!-- Security Shield + Terminal Prompt + Lock/Timer Motif -->
+  <g transform="translate(32, 24)" filter="url(#softGlow)">
+    <!-- Shield Body -->
+    <path d="M52 4 L96 18 V56 C96 84 76 102 52 112 C28 102 8 84 8 56 V18 Z"
+          fill="url(#shieldGrad)"/>
+    <!-- Inner Dark Terminal Cutout -->
+    <path d="M52 13 L87 24 V55 C87 77 71 92 52 101 C33 92 17 77 17 55 V24 Z"
+          fill="#0B1120" stroke="#6366F1" stroke-opacity="0.35" stroke-width="1"/>
+    <!-- Terminal Prompt >_ -->
+    <polyline points="32,46 46,56 32,66" fill="none" stroke="#34D399" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="53" y1="66" x2="70" y2="66" stroke="#818CF8" stroke-width="4.5" stroke-linecap="round"/>
+    <!-- Mini Lock / Timer Ring Badge -->
+    <circle cx="79" cy="84" r="15" fill="#0F172A" stroke="#34D399" stroke-width="2.2"/>
+    <rect x="73" y="83" width="12" height="9" rx="2" fill="#34D399"/>
+    <path d="M75.5 83 V79.5 A3.5 3.5 0 0 1 82.5 79.5 V83" fill="none" stroke="#34D399" stroke-width="2" stroke-linecap="round"/>
+  </g>
+
+  <!-- Wordmark -->
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+    <text x="156" y="82" font-size="48" font-weight="800" letter-spacing="-1.2" fill="#F8FAFC">Exam<tspan fill="url(#accentGrad)">.Cli</tspan></text>
+    <text x="158" y="110" font-size="14.5" font-weight="500" fill="#94A3B8" letter-spacing="0.2">
+      Secure Cross-Platform Offline Practical Exam Runner
+    </text>
+  </g>
+
+  <!-- Micro Pill Tags -->
+  <g font-family="'JetBrains Mono', 'Cascadia Code', Consolas, monospace" font-size="10.5" font-weight="600">
+    <rect x="158" y="122" width="58" height="20" rx="10" fill="#1E1B4B" stroke="#6366F1" stroke-opacity="0.6"/>
+    <text x="187" y="135.5" text-anchor="middle" fill="#A5B4FC">RUST</text>
+
+    <rect x="224" y="122" width="114" height="20" rx="10" fill="#064E3B" stroke="#10B981" stroke-opacity="0.6"/>
+    <text x="281" y="135.5" text-anchor="middle" fill="#6EE7B7">ED25519+X25519</text>
+
+    <rect x="346" y="122" width="134" height="20" rx="10" fill="#1E293B" stroke="#475569"/>
+    <text x="413" y="135.5" text-anchor="middle" fill="#CBD5E1">WIN · LINUX · MAC</text>
+  </g>
+</svg>

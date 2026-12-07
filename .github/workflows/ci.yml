@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-lint:
+    name: Build, Test & Lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-latest
+          - macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain & clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests (warnings denied)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --workspace
+
+      - name: Run clippy across all targets
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build release binaries
+        run: cargo build --workspace --release
+
+      - name: Validate Windows PowerShell installer scripts
+        if: matrix.os == 'windows-latest'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scripts = Get-ChildItem -Path "installer" -Filter "*.ps1"
+          if (-not $scripts) {
+            Write-Error "No PowerShell installer scripts found under installer/"
+            exit 1
+          }
+          $failed = $false
+          foreach ($script in $scripts) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors -and $parseErrors.Count -gt 0) {
+              Write-Host "::error file=$($script.FullName)::Parse errors found ($($parseErrors.Count))"
+              foreach ($err in $parseErrors) {
+                Write-Host "  $($err.Extent.StartLineNumber):$($err.Extent.StartColumnNumber) - $($err.Message)"
+              }
+              $failed = $true
+            } else {
+              Write-Host "OK: $($script.Name) ($($tokens.Count) tokens, 0 errors)"
+            }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Validate Linux installer shell scripts
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in installer/linux/*.sh; do
+            bash -n "$script"
+            echo "OK: $script"
+          done
+
+      - name: Validate macOS launchd plist & installer shell scripts
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          plutil -lint installer/macos/com.examcli.service.plist
+          for script in installer/macos/*.sh; do
+            bash -n "$script"
+            echo "OK: $script"
+          done
