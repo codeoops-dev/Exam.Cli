@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Exam.Cli Logo" width="512" />
+  <img src="assets/logo.svg" alt="Exam.Cli Logo" width="600" />
 </p>
 
 <p align="center">
@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/CI-Windows%20%7C%20Linux%20%7C%20macOS-4F46E5?style=flat-square&logo=githubactions&logoColor=white" alt="CI Matrix" />
-  <img src="https://img.shields.io/badge/Rust-Edition%202021-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust Edition 2021" />
-  <img src="https://img.shields.io/badge/Platforms-Windows%2011%20%C2%B7%20Linux%20%C2%B7%20macOS-10B981?style=flat-square" alt="Platforms" />
-  <img src="https://img.shields.io/badge/Crypto-Ed25519%20%2B%20X25519%20%2B%20AES--256--GCM-0F172A?style=flat-square" alt="Cryptography" />
-  <img src="https://img.shields.io/badge/License-MIT-6366F1?style=flat-square" alt="License" />
+  <a href="https://github.com/codeoops-dev/Exam.Cli/actions/workflows/ci.yml"><img src="https://github.com/codeoops-dev/Exam.Cli/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/Rust-2021-orange?logo=rust" alt="Rust" />
+  <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-blue" alt="Platforms" />
+  <img src="https://img.shields.io/badge/Crypto-Ed25519%20%2B%20X25519-10b981" alt="Crypto" />
+  <img src="https://img.shields.io/badge/License-MIT-6366f1" alt="License" />
 </p>
 
 ---

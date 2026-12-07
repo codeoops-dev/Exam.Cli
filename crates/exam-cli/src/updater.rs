@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 /// Default GitHub repository (`owner/repo`) queried for `exam-cli` releases.
-pub const DEFAULT_UPDATE_REPO: &str = "exam-cli/exam-cli";
+pub const DEFAULT_UPDATE_REPO: &str = "codeoops-dev/Exam.Cli";
 
 /// Semantic version (`major.minor.patch`) parsed from Cargo or GitHub release tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 160" width="512" height="160" role="img" aria-label="Exam.Cli Logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 164" width="620" height="164" role="img" aria-label="Exam.Cli Logo">
   <defs>
     <linearGradient id="bgCard" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#0F172A"/>
@@ -19,20 +19,20 @@
   </defs>
 
   <!-- Outer Rounded Banner (crisp on both GitHub light & dark themes) -->
-  <rect x="4" y="4" width="504" height="152" rx="24" fill="url(#bgCard)" stroke="#334155" stroke-width="1.5"/>
+  <rect x="4" y="4" width="612" height="156" rx="24" fill="url(#bgCard)" stroke="#334155" stroke-width="1.5"/>
 
   <!-- Subtle Grid Dots -->
   <g fill="#334155" opacity="0.45">
-    <circle cx="460" cy="30" r="2"/>
-    <circle cx="476" cy="30" r="2"/>
-    <circle cx="492" cy="30" r="2"/>
-    <circle cx="460" cy="46" r="2"/>
-    <circle cx="476" cy="46" r="2"/>
-    <circle cx="492" cy="46" r="2"/>
+    <circle cx="568" cy="30" r="2"/>
+    <circle cx="584" cy="30" r="2"/>
+    <circle cx="600" cy="30" r="2"/>
+    <circle cx="568" cy="46" r="2"/>
+    <circle cx="584" cy="46" r="2"/>
+    <circle cx="600" cy="46" r="2"/>
   </g>
 
   <!-- Security Shield + Terminal Prompt + Lock/Timer Motif -->
-  <g transform="translate(32, 24)" filter="url(#softGlow)">
+  <g transform="translate(34, 26)" filter="url(#softGlow)">
     <!-- Shield Body -->
     <path d="M52 4 L96 18 V56 C96 84 76 102 52 112 C28 102 8 84 8 56 V18 Z"
           fill="url(#shieldGrad)"/>
@@ -50,21 +50,21 @@
 
   <!-- Wordmark -->
   <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
-    <text x="156" y="82" font-size="48" font-weight="800" letter-spacing="-1.2" fill="#F8FAFC">Exam<tspan fill="url(#accentGrad)">.Cli</tspan></text>
-    <text x="158" y="110" font-size="14.5" font-weight="500" fill="#94A3B8" letter-spacing="0.2">
+    <text x="160" y="80" font-size="46" font-weight="800" letter-spacing="-1.2" fill="#F8FAFC">Exam<tspan fill="url(#accentGrad)">.Cli</tspan></text>
+    <text x="162" y="108" font-size="12.5" font-weight="500" fill="#94A3B8" letter-spacing="0.15">
       Secure Cross-Platform Offline Practical Exam Runner
     </text>
   </g>
 
   <!-- Micro Pill Tags -->
   <g font-family="'JetBrains Mono', 'Cascadia Code', Consolas, monospace" font-size="10.5" font-weight="600">
-    <rect x="158" y="122" width="58" height="20" rx="10" fill="#1E1B4B" stroke="#6366F1" stroke-opacity="0.6"/>
-    <text x="187" y="135.5" text-anchor="middle" fill="#A5B4FC">RUST</text>
+    <rect x="162" y="122" width="58" height="20" rx="10" fill="#1E1B4B" stroke="#6366F1" stroke-opacity="0.6"/>
+    <text x="191" y="135.5" text-anchor="middle" fill="#A5B4FC">RUST</text>
 
-    <rect x="224" y="122" width="114" height="20" rx="10" fill="#064E3B" stroke="#10B981" stroke-opacity="0.6"/>
-    <text x="281" y="135.5" text-anchor="middle" fill="#6EE7B7">ED25519+X25519</text>
+    <rect x="228" y="122" width="118" height="20" rx="10" fill="#064E3B" stroke="#10B981" stroke-opacity="0.6"/>
+    <text x="287" y="135.5" text-anchor="middle" fill="#6EE7B7">ED25519+X25519</text>
 
-    <rect x="346" y="122" width="134" height="20" rx="10" fill="#1E293B" stroke="#475569"/>
-    <text x="413" y="135.5" text-anchor="middle" fill="#CBD5E1">WIN · LINUX · MAC</text>
+    <rect x="354" y="122" width="140" height="20" rx="10" fill="#1E293B" stroke="#475569"/>
+    <text x="424" y="135.5" text-anchor="middle" fill="#CBD5E1">WIN · LINUX · MAC</text>
   </g>
 </svg>

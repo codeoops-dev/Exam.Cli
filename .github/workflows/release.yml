@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  build-release:
+  build:
     name: Build Release (${{ matrix.target_name }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -48,7 +48,7 @@ jobs:
       - name: Build official release binaries
         run: cargo build --workspace --release
 
-      - name: Package binaries & compute SHA-256 checksums
+      - name: Package OS-named binaries & compute SHA-256 checksums
         shell: bash
         run: |
           set -euo pipefail
@@ -57,19 +57,19 @@ jobs:
           DIST_DIR="dist"
           mkdir -p "$DIST_DIR"
 
-          for bin in exam-service exam-cli exam-admin; do
-            cp "target/release/${bin}${EXT}" "${DIST_DIR}/${bin}${EXT}"
-          done
+          cp "target/release/exam-cli${EXT}" "${DIST_DIR}/exam-cli-${OS_NAME}${EXT}"
+          cp "target/release/exam-service${EXT}" "${DIST_DIR}/exam-service-${OS_NAME}${EXT}"
+          cp "target/release/exam-admin${EXT}" "${DIST_DIR}/exam-admin-${OS_NAME}${EXT}"
 
-          printf '%s\n' "${EXAM_OFFICIAL_BUILD_ID}" > "${DIST_DIR}/BUILD_ID.txt"
+          printf '%s\n' "${EXAM_OFFICIAL_BUILD_ID}" > "${DIST_DIR}/BUILD_ID-${OS_NAME}.txt"
 
           (
             cd "$DIST_DIR"
             SUM_FILE="SHA256SUMS-${OS_NAME}.txt"
             if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "exam-service${EXT}" "exam-cli${EXT}" "exam-admin${EXT}" > "$SUM_FILE"
+              sha256sum "exam-cli-${OS_NAME}${EXT}" "exam-service-${OS_NAME}${EXT}" "exam-admin-${OS_NAME}${EXT}" > "$SUM_FILE"
             else
-              shasum -a 256 "exam-service${EXT}" "exam-cli${EXT}" "exam-admin${EXT}" > "$SUM_FILE"
+              shasum -a 256 "exam-cli-${OS_NAME}${EXT}" "exam-service-${OS_NAME}${EXT}" "exam-admin-${OS_NAME}${EXT}" > "$SUM_FILE"
             fi
             cat "$SUM_FILE"
           )
@@ -81,3 +81,24 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 90
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -la release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*
