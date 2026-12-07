@@ -464,8 +464,12 @@ mod tests {
             ensure_path_within(root, Path::new("sub/../../escape.txt")),
             Err(CryptoError::PathContainmentViolation(_))
         ));
+        #[cfg(windows)]
+        let outside = Path::new(r"C:\Windows\System32\cmd.exe");
+        #[cfg(unix)]
+        let outside = Path::new("/etc/passwd");
         assert!(matches!(
-            ensure_path_within(root, Path::new(r"C:\Windows\System32\cmd.exe")),
+            ensure_path_within(root, outside),
             Err(CryptoError::PathContainmentViolation(_))
         ));
     }
