@@ -51,6 +51,10 @@ Running practical programming exams on real developer workstations is notoriousl
   - **X25519 + AES-256-GCM Hybrid v2 `.exambundle`:** Ephemeral per-submission encryption using only the organizer's X25519 public key and `AAD = "{session_id}:{exam_id}:{candidate_id}"`. Only the organizer's offline private key can decrypt submissions.
 - **Full Hardware &amp; Network Lockdown:** Blocks inbound/outbound network traffic (Windows Firewall `ExamCliLockdown`, Linux `nftables`/`iptables`, macOS `pfctl`), USB mass storage, and Bluetooth for the exam duration — with automatic snapshot rollback on completion or uninstall.
 - **Anti-VM, Anti-Sandbox &amp; Anti-RDP/Remote-Tool Protection:** Blocks VMware, VirtualBox, Hyper-V, QEMU/KVM, Parallels, Xen, Bochs, Windows Sandbox (`WDAGUtilityAccount`), RDP/SSH/Screen Sharing, and remote control tools (AnyDesk, TeamViewer, RustDesk, Parsec, Chrome Remote Desktop, VNC, Ammyy, Splashtop) both pre-start and mid-exam.
+- **Continuous Clipboard Guard (v0.2.0):** Editor-agnostic clipboard protection (`block_clipboard_during_exam`) clears the OS clipboard on exam start and continuously neutralizes external copy-paste throughout the session — works seamlessly with any IDE or editor (VS Code, Visual Studio, PyCharm, Vim, etc.).
+- **Local LLM &amp; AI Assistant Detection (v0.2.0):** Blocks local inference servers and AI-assisted editors both pre-start and mid-exam — detecting `ollama`, `llama-server`, `lmstudio`, `jan`, `gpt4all`, `koboldcpp`, `vllm`, `localai`, `cursor`, and `windsurf`, plus localhost ports `11434` and `1234`.
+- **Fair Sustained GPU + VRAM Anomaly Monitor (v0.2.0):** Tracks GPU utilization and VRAM baseline via `GpuAnomalyTracker` (`gpu_sustained_limit_secs = 1200` / 20 minutes of continuous GPU &gt;= 70% **and** VRAM spike). Resets immediately on normal samples so brief OS/UI/IDE spikes never cause false positives; logs a warning at 10 minutes and terminates/invalidates at 20 minutes.
+- **Strict Official GitHub Build Enforcement (v0.2.0):** Organizers can pin tokens to an official CI build (`exam-admin issue-token --required-build-id <OFFICIAL-BUILD-ID>`) and verify submissions directly against GitHub Release checksums (`exam-admin verify-bundle --sha256sums SHA256SUMS-windows.txt --expected-build-id <OFFICIAL-BUILD-ID>`). `UNOFFICIAL-DEV-BUILD` and `debug` binaries are rejected by default unless `--allow-dev-bundle` is explicitly passed.
 - **Monotonic Countdown &amp; Pre-Start Server Time Sync:** Validates exam schedule windows against an authoritative server clock (`GET /api/v1/time` or HTTP `Date`) before lockdown begins, then counts down offline using `std::time::Instant` so OS clock rollbacks cannot extend exam time (drifts > 30s log `ClockTamperingDetected`).
 - **Accidental Terminal Close Recovery:** Closing `exam-cli` never stops or interrupts the exam. Reopen any terminal and run `exam-cli watch` or `exam-cli recover --watch` to reattach to the live countdown. Force-killing (`End Task` / `SIGKILL`) `exam-service` immediately invalidates non-recoverable exams and burns the token permanently.
 - **Compile-Time Typestate Pipeline &amp; Build Attestation:** Release binaries strip all dev bypass flags (`--no-lockdown`, `--allow-vm`, demo mode), enforce a compile-time sequential `StartPipeline`, embed `EXAM_OFFICIAL_BUILD_ID` + self-binary `SHA-256`, and bundle a hash-chained `audit.jsonl` inside every `.exambundle` for strict `exam-admin verify-bundle` attestation.
@@ -61,6 +65,16 @@ Running practical programming exams on real developer workstations is notoriousl
 ---
 
 ## Installation
+
+### Docker / GitHub Container Registry (`ghcr.io`)
+
+```bash
+# Pull the official organizer & runner container image
+docker pull ghcr.io/codeoops-dev/exam-cli:latest
+
+# Run exam-admin commands directly in Docker
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/codeoops-dev/exam-cli:latest --help
+```
 
 ### From Source (All Platforms)
 
@@ -162,18 +176,19 @@ exam-admin create-exam \
   --deps-dir ./starter-libs \
   --out ./py202-exam.json
 
-# 3. Issue a candidate-bound Ed25519 one-time token & record it in the organizer registry
+# 3. Issue a candidate-bound Ed25519 one-time token pinned to an official CI build
 exam-admin issue-token \
   --exam ./py202-exam.json \
   --signing-key ./keys/ed25519_signing_key.b64 \
   --candidate-id student-01 \
   --candidate-name "Ada Lovelace" \
+  --required-build-id "OFFICIAL-v0.2.0-<sha>" \
   --valid-hours 4 \
   --registry ./registry.json
 
 exam-admin list-tokens --registry ./registry.json
 
-# 4. Strictly decrypt & attest a student's .exambundle submission
+# 4. Strictly decrypt & attest a student's .exambundle against official SHA256SUMS
 exam-admin verify-bundle \
   --bundle ./submissions/student-01_PY-202_<session_id>.exambundle \
   --bundle-key ./keys/x25519_private_key.b64 \
@@ -181,8 +196,8 @@ exam-admin verify-bundle \
   --exam-id PY-202 \
   --candidate-id student-01 \
   --expected-order "solution.py,QUESTIONS.md" \
-  --expected-build-id "OFFICIAL-v1.0.0-<sha>" \
-  --expected-binary-sha256 "<from SHA256SUMS>" \
+  --expected-build-id "OFFICIAL-v0.2.0-<sha>" \
+  --sha256sums ./SHA256SUMS-windows.txt \
   --extract-to ./verified/student-01
 
 # 5. Publish Ed25519-signed results & export aggregate grading reports
@@ -197,6 +212,24 @@ exam-admin publish-result \
 
 exam-admin export-results --dir ./results --format html --out ./results/report.html
 ```
+
+---
+
+## CLI `--help` &amp; Quick Reference
+
+Every binary ships with built-in `--help` documentation for all subcommands and flags:
+
+```bash
+exam-cli --help       # Candidate CLI: exams, start, watch, status, info, check, recover, submit, result, update, ping
+exam-admin --help     # Organizer Console: init-keys, create-exam, issue-token, list-tokens, verify-bundle, publish-result, export-results
+exam-service --help   # Privileged Daemon: --console, --config <path>, --pipe <endpoint>, --data-dir <path>
+```
+
+| Binary | Key Subcommands &amp; Flags |
+| :--- | :--- |
+| **`exam-cli`** | Global: `--pipe` / `--socket <ENDPOINT>`, `--json`<br />`exams` · `start --token <EXAM2> [--candidate <ID>] [--accept-lockdown] [--watch]` · `watch` · `status [--watch]` · `info` · `check` · `recover [--watch]` · `submit` · `result [--exam <ID>] [--receipt <CODE>] [--import <FILE>] [--format table\|json\|csv\|html] [--out <FILE>]` · `update [--check] [--repo <OWNER/REPO>] [--force]` · `ping` |
+| **`exam-admin`** | `init-keys --out <DIR>` · `create-exam --id <ID> --title <T> --language <LANG> --duration <SECS> [--source-file] [--prompt-file] [--deps-dir] --out <FILE>` · `issue-token --exam <FILE> --signing-key <KEY> --candidate-id <ID> --candidate-name <NAME> [--required-build-id <OFFICIAL-ID>] [--registry <FILE>]` · `list-tokens --registry <FILE>` · `verify-bundle --bundle <FILE> --bundle-key <KEY> --session-id <UUID> --exam-id <ID> --candidate-id <ID> [--expected-build-id <ID>] [--expected-binary-sha256 <HEX>] [--sha256sums <FILE>] [--allow-dev-bundle] [--extract-to <DIR>]` · `publish-result` · `export-results` |
+| **`exam-service`** | `--console` (foreground mode for `systemd`/`launchd`/local testing) · `--config <PATH>` · `--pipe <ENDPOINT>` · `--data-dir <PATH>` *(debug builds only: `--no-lockdown`, `--allow-vm`; stripped from `--release`)* |
 
 ---
 

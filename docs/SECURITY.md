@@ -18,7 +18,9 @@ This document details the threat model, asymmetric cryptographic guarantees, cro
 | :--- | :--- | :--- |
 | **T1** | Candidate extracts keys from a lab PC to forge exam tokens, forge exam results, or decrypt another student's `.exambundle`. | Asymmetric crypto: `Ed25519` (`EXAM2.*` & `EXAMRESULT1`) and `X25519 + AES-256-GCM` v2 hybrid encryption. Student machines hold **public keys only**. |
 | **T2** | Candidate rolls back the OS system clock to gain extra exam time. | Authoritative monotonic timer (`std::time::Instant`) computes remaining time and expiration independently of wall-clock time; drift > 30s logs `ClockTamperingDetected`. |
-| **T3** | Candidate pre-copies cheat code into the clipboard before starting the exam. | `clear_clipboard()` executes automatically on `Start` and logs `AuditEventKind::ClipboardCleared`. |
+| **T3** | Candidate pre-copies cheat code into the clipboard or pastes external content during the exam. | Continuous Clipboard Guard (`block_clipboard_during_exam`) clears the OS clipboard on `Start` (`ClipboardCleared`) and continuously neutralizes external clipboard contents throughout the active exam in an editor-agnostic manner. |
+| **T3b** | Candidate runs a local LLM server (`ollama`, `lmstudio`, `llama-server`, `vllm`, etc.) or AI-assisted IDE (`cursor`, `windsurf`) offline during lockdown. | Local LLM process &amp; localhost port (`11434`, `1234`) detection blocks start and terminates mid-exam violations; `GpuAnomalyTracker` monitors sustained GPU &gt;= 70% + VRAM spikes (10m warning, 20m termination, resets on normal samples). |
+| **T3c** | Candidate compiles a modified `exam-service` binary with lockdown/anti-VM stripped out. | Mandatory `OFFICIAL-*` release build attestation (`build_id`, `build_profile`, `service_binary_sha256`, `pipeline_digest`, `audit.jsonl`); `issue-token --required-build-id` and `verify-bundle --sha256sums` reject `UNOFFICIAL-DEV-BUILD` and `debug` builds by default. |
 | **T4** | Candidate searches the web, uses AI tools, attaches USB drives, or pairs Bluetooth devices during the exam. | Cross-platform Full Lockdown: OS firewall block (`ExamCliLockdown` / `nftables` / `pfctl`), USB storage block, and Bluetooth disable with snapshot rollback. |
 | **T5** | Candidate runs the exam inside a VM, Windows Sandbox, VPS, or shares screen via RDP/SSH/AnyDesk/TeamViewer/RustDesk/VNC/Parsec/Chrome Remote Desktop. | Cross-platform `EnvironmentProbe` blocks start (`EnvironmentBlocked`) and monitors active sessions; mid-exam remote-tool detection triggers immediate `Invalidated`. |
 | **T6** | Candidate closes `exam-cli` or force-kills (`End Task` / `SIGKILL`) `exam-service` to reset the exam. | Closing CLI has zero effect. Unclean service termination on non-recoverable sessions (`allow_recovery = false`) immediately transitions the session to `Invalidated` and burns the token hash permanently. |
@@ -51,10 +53,10 @@ When `bundle_public_key_base64` (organizer's 32-byte X25519 public key) is confi
 
 ---
 
-## 3. Anti-Clock-Tampering, Clipboard Clear & Delivery Receipts
+## 3. Anti-Clock-Tampering, Continuous Clipboard Guard & Delivery Receipts
 
-- **Monotonic Timer (`std::time::Instant`):** On `Start`, `SessionCoordinator` records `started_instant` alongside `started_utc`. Remaining seconds and expiration are computed exclusively from `started_instant.elapsed().as_secs()`, making OS clock rollbacks completely ineffective. On every monitor tick, wall-clock vs monotonic drift exceeding **30 seconds** records `AuditEventKind::ClockTamperingDetected` in the hash-chained `audit.jsonl`.
-- **Clipboard Clear on Start:** Immediately upon session start, `exam-service` clears the OS clipboard (Windows `Set-Clipboard`, Linux `wl-copy`/`xclip`/`xsel`, macOS `pbcopy < /dev/null`) and logs `AuditEventKind::ClipboardCleared`.
+- **Monotonic Timer (`std::time::Instant`):** On `Start`, `SessionCoordinator` records `started_instant` alongside `started_utc` (synced pre-start against `GET /api/v1/time` or HTTP `Date` when `server_url` is configured). Remaining seconds and expiration are computed exclusively from `started_instant.elapsed().as_secs()`, making OS clock rollbacks completely ineffective. On every monitor tick, wall-clock vs monotonic drift exceeding **30 seconds** records `AuditEventKind::ClockTamperingDetected` in the hash-chained `audit.jsonl`.
+- **Continuous Clipboard Guard (`block_clipboard_during_exam`):** Immediately upon session start, `exam-service` clears the OS clipboard (Windows `Set-Clipboard`, Linux `wl-copy`/`xclip`/`xsel`, macOS `pbcopy < /dev/null`) and logs `AuditEventKind::ClipboardCleared`. When `block_clipboard_during_exam` is enabled, the background monitor continuously clears clipboard contents throughout the active session — remaining 100% editor-agnostic across VS Code, Visual Studio, PyCharm, Vim, or any other tool while blocking external copy-paste.
 - **Tamper-Evident Delivery Receipt (`RCPT-XXXXXXXX`):** Computed deterministically from the encrypted bundle's `SHA-256` hash (`format_receipt_code`), saved to `<workspace_root>/receipt_<exam_id>.txt`, and displayed in `exam-cli submit` and `exam-cli status` so candidates have verifiable proof of submission.
 
 ---
@@ -81,7 +83,23 @@ Checked **before exam start** (`EnvironmentBlocked`) and **periodically during a
 - **Linux:** DMI vendor/product files (`/sys/class/dmi/id/*`), `systemd-detect-virt`, remote shell (`SSH_CONNECTION`), and `ps -eo comm` remote-access process scan.
 - **macOS:** `sysctl` / `ioreg` hypervisor (`VMM`) checks, Apple Screen Sharing / Remote Desktop (`screensharingd`, `ARDAgent`), and `ps -eo comm` remote-access process scan.
 
-*(Developer testing supports `--no-lockdown` and `--allow-vm` in `exam-service --console`.)*
+### 5.1 Local LLM & AI Assistant Detection (`v0.2.0`)
+Because network lockdown blocks cloud AI services, `exam-service` also defends against **offline local LLMs and AI-assisted editors** both pre-start and periodically mid-exam:
+- **Process Detection:** Flags running processes matching `ollama`, `llama-server`, `lmstudio`, `jan`, `gpt4all`, `koboldcpp`, `vllm`, `localai`, `cursor`, and `windsurf`.
+- **Localhost Port Probe:** Detects active local inference endpoints listening on `127.0.0.1:11434` (Ollama) and `127.0.0.1:1234` (LM Studio / OpenAI-compatible local servers).
+
+### 5.2 Fair Sustained GPU + VRAM Anomaly Monitor (`GpuAnomalyTracker`)
+To detect hidden or renamed local GPU inference engines without penalizing normal IDE/OS/browser rendering spikes:
+- **Baseline & Dual-Condition Trigger:** Samples GPU utilization and VRAM usage at exam start to establish a baseline, then requires **both** GPU utilization >= 70% **and** a significant VRAM increase above baseline.
+- **Sustained Window (`gpu_sustained_limit_secs = 1200` / 20 minutes):** Any normal sample immediately resets the anomaly timer, eliminating false positives from brief compiles or desktop compositing.
+- **Graduated Enforcement:** Emits an audit warning at **10 minutes** of continuous sustained load and terminates/invalidates the session at **20 minutes**.
+
+### 5.3 Mandatory Official Build & `SHA256SUMS` Attestation (`v0.2.0`)
+- Release binaries embed `EXAM_OFFICIAL_BUILD_ID` (`OFFICIAL-<tag>-<sha8>`), `build_profile` (`release`), and compute their own `service_binary_sha256` at runtime, recording them alongside the compile-time typestate `pipeline_digest` and hash-chained `audit.jsonl` inside every `.exambundle`.
+- Organizers can pin tokens via `exam-admin issue-token --required-build-id <OFFICIAL-BUILD-ID>` and verify submissions via `exam-admin verify-bundle --sha256sums SHA256SUMS-<os>.txt --expected-build-id <OFFICIAL-BUILD-ID>`.
+- By default, `verify-bundle` rejects `UNOFFICIAL-DEV-BUILD`, `debug` profile builds, missing `audit.jsonl`, broken audit chains, or any `clock_tampering_detected` / `environment_violations_detected` flags unless `--allow-dev-bundle` is explicitly supplied for local testing.
+
+*(Developer testing supports `--no-lockdown` and `--allow-vm` in debug builds only; those flags and `offline_demo_mode` are compiled out of `--release` binaries.)*
 
 ---
 
