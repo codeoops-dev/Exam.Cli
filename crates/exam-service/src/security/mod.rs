@@ -7,6 +7,7 @@
 pub mod attestation;
 pub mod crypto;
 pub mod environment;
+pub mod gpu;
 pub mod pipeline;
 pub mod time_sync;
 pub mod token;
@@ -19,8 +20,12 @@ pub use crypto::{
     BUNDLE_V2_KDF_LABEL, GCM_NONCE_LEN, X25519_KEY_LEN,
 };
 pub use environment::{
-    default_platform_probe, AllowAllProbe, EnvironmentProbe, MockEnvironmentProbe,
-    WindowsEnvironmentProbe,
+    default_platform_probe, detect_local_ai_ports, detect_local_ai_processes, AllowAllProbe,
+    EnvironmentProbe, MockEnvironmentProbe, WindowsEnvironmentProbe,
+};
+pub use gpu::{
+    parse_nvidia_smi_output, GpuAnomalyTracker, GpuMonitorAction, GpuProbe, GpuSample,
+    MockGpuProbe, NoopGpuProbe, NvidiaSmiGpuProbe, DEFAULT_GPU_SUSTAINED_LIMIT_SECS,
 };
 #[cfg(target_os = "linux")]
 pub use environment::LinuxEnvironmentProbe;

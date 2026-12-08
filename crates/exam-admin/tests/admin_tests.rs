@@ -3,8 +3,9 @@ use std::io::Write;
 
 use chrono::{Duration, TimeZone, Utc};
 use exam_admin::bundle::{
-    build_encrypted_bundle, build_encrypted_bundle_v2, verify_bundle, AuditLogEntry, BundleError,
-    BundleManifest, ManifestFileEntry, VerifyBundleRequest, AUDIT_GENESIS_HASH,
+    build_encrypted_bundle, build_encrypted_bundle_v2, parse_exam_service_sha256_from_sums,
+    verify_bundle, AuditLogEntry, BundleError, BundleManifest, ManifestFileEntry,
+    VerifyBundleRequest, AUDIT_GENESIS_HASH,
 };
 use exam_admin::crypto::{
     bundle_aad, decode_key_base64, encrypt_bundle, generate_key, init_keys,
@@ -19,7 +20,9 @@ use exam_admin::results::{
     export_results, load_results_dir, publish_result, ExportFormat, PublishResultParams,
     ResultsError,
 };
-use exam_admin::{issue_candidate_token, issue_candidate_token_hmac};
+use exam_admin::{
+    issue_candidate_token, issue_candidate_token_hmac, issue_candidate_token_with_build_id,
+};
 use exam_domain::{AuditEventKind, DomainError, ExamLanguage, SignedResultEnvelope};
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
@@ -86,6 +89,8 @@ fn sample_attested_manifest(
         anti_vm_passed: true,
         clock_tampering_detected: false,
         environment_violations_detected: false,
+        local_ai_detected: false,
+        gpu_anomaly_detected: false,
         audit_log_included: true,
         files,
     }
@@ -730,6 +735,8 @@ fn verify_bundle_legacy_v1_still_works_and_rejects_tamper_and_corrupt_manifest()
         anti_vm_passed: false,
         clock_tampering_detected: false,
         environment_violations_detected: false,
+        local_ai_detected: false,
+        gpu_anomaly_detected: false,
         audit_log_included: false,
         files: vec![ManifestFileEntry {
             relative_path: "solution.py".into(),
@@ -992,4 +999,323 @@ fn verify_bundle_rejects_zip_symlinks_and_windows_drive_prefixes() {
     })
     .unwrap_err();
     assert!(matches!(err, BundleError::UnsafeArchivePath(_)));
+}
+
+#[test]
+fn issue_token_with_required_build_id_roundtrips_through_ed25519_verification() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let keys = init_keys(tmp.path()).expect("init_keys");
+    let signing_priv = decode_key_base64(&keys.signing_private_base64).unwrap();
+    let signing_pub = decode_key_base64(&keys.signing_public_base64).unwrap();
+
+    let now = sample_time();
+    let exam = create_exam(
+        CreateExamParams {
+            exam_id: "PY202-OFFICIAL".into(),
+            title: "Official Python Exam".into(),
+            language: ExamLanguage::Python,
+            duration_secs: 3600,
+            source_filename: None,
+            prompt_filename: None,
+            prompt_text: None,
+            starter_file: None,
+            deps_dir: None,
+            scheduled_start: None,
+            scheduled_end: None,
+        },
+        now,
+    )
+    .expect("exam");
+
+    let issued = issue_candidate_token_with_build_id(
+        &exam,
+        &signing_priv,
+        "cand-99",
+        "Grace Hopper",
+        4,
+        Some("OFFICIAL-v0.2.0-abc12345".into()),
+        now,
+    )
+    .expect("issue token with required_build_id");
+
+    assert_eq!(
+        issued.payload.required_build_id.as_deref(),
+        Some("OFFICIAL-v0.2.0-abc12345")
+    );
+
+    let verified =
+        verify_signed_token_ed25519(&issued.raw_token, &signing_pub, now + Duration::hours(1))
+            .expect("verify EXAM2 token");
+    assert_eq!(
+        verified.required_build_id.as_deref(),
+        Some("OFFICIAL-v0.2.0-abc12345")
+    );
+}
+
+#[test]
+fn verify_bundle_enforces_official_release_build_sha256sums_and_rejects_local_ai_and_gpu_anomalies() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let keys = init_keys(&tmp.path().join("keys")).unwrap();
+    let bundle_priv = decode_key_base64(&keys.bundle_private_base64).unwrap();
+    let bundle_pub = decode_key_base64(&keys.bundle_public_base64).unwrap();
+
+    let session_id = Uuid::new_v4();
+    let exam_id = "PY202-SEC".to_string();
+    let candidate_id = "stu-99".to_string();
+    let sol_bytes = b"print('clean')\n".to_vec();
+    let files = vec![ManifestFileEntry {
+        relative_path: "solution.py".into(),
+        size_bytes: sol_bytes.len() as u64,
+        sha256: sha256_hex(&sol_bytes),
+    }];
+    let good_audit = build_valid_audit_jsonl(
+        session_id,
+        &[AuditEventKind::SessionCreated, AuditEventKind::SessionSubmitted],
+    );
+
+    // 1. UNOFFICIAL-DEV-BUILD / debug profile rejected by default, allowed with --allow-dev-bundle
+    let mut unofficial_manifest = sample_attested_manifest(
+        session_id,
+        &exam_id,
+        &candidate_id,
+        files.clone(),
+        vec!["solution.py".into()],
+    );
+    unofficial_manifest.build_id = Some("UNOFFICIAL-DEV-BUILD".into());
+    unofficial_manifest.build_profile = Some("debug".into());
+
+    let enc_unofficial = build_encrypted_bundle_v2(
+        &bundle_pub,
+        &unofficial_manifest,
+        &[
+            ("solution.py".into(), sol_bytes.clone()),
+            ("audit.jsonl".into(), good_audit.clone()),
+        ],
+    )
+    .unwrap();
+    let unofficial_path = tmp.path().join("unofficial.exambundle");
+    fs::write(&unofficial_path, &enc_unofficial).unwrap();
+
+    let err = verify_bundle(&VerifyBundleRequest {
+        bundle_path: unofficial_path.clone(),
+        bundle_key: bundle_priv,
+        session_id,
+        exam_id: exam_id.clone(),
+        candidate_id: candidate_id.clone(),
+        expected_order: vec![],
+        extract_to: None,
+        expected_build_id: None,
+        expected_binary_sha256: None,
+        allow_dev_bundle: false,
+    })
+    .unwrap_err();
+    assert!(matches!(err, BundleError::AttestationFailed(_)));
+
+    verify_bundle(&VerifyBundleRequest {
+        bundle_path: unofficial_path,
+        bundle_key: bundle_priv,
+        session_id,
+        exam_id: exam_id.clone(),
+        candidate_id: candidate_id.clone(),
+        expected_order: vec![],
+        extract_to: None,
+        expected_build_id: None,
+        expected_binary_sha256: None,
+        allow_dev_bundle: true,
+    })
+    .expect("unofficial dev bundle passes only with allow_dev_bundle=true");
+
+    // 2. SHA256SUMS-windows.txt parsing & verification (PASS on match, FAIL on mismatch)
+    let official_manifest = sample_attested_manifest(
+        session_id,
+        &exam_id,
+        &candidate_id,
+        files.clone(),
+        vec!["solution.py".into()],
+    );
+    let enc_official = build_encrypted_bundle_v2(
+        &bundle_pub,
+        &official_manifest,
+        &[
+            ("solution.py".into(), sol_bytes.clone()),
+            ("audit.jsonl".into(), good_audit.clone()),
+        ],
+    )
+    .unwrap();
+    let official_path = tmp.path().join("official.exambundle");
+    fs::write(&official_path, &enc_official).unwrap();
+
+    let sums_match_path = tmp.path().join("SHA256SUMS-windows.txt");
+    let matching_hash = "A".repeat(64);
+    fs::write(
+        &sums_match_path,
+        format!(
+            "{}  exam-cli-windows.exe\n{}  exam-service-windows.exe\n",
+            "1".repeat(64),
+            matching_hash
+        ),
+    )
+    .unwrap();
+    let parsed_hash =
+        parse_exam_service_sha256_from_sums(&sums_match_path).expect("parse sha256sums");
+    assert_eq!(parsed_hash, "a".repeat(64));
+
+    verify_bundle(&VerifyBundleRequest {
+        bundle_path: official_path.clone(),
+        bundle_key: bundle_priv,
+        session_id,
+        exam_id: exam_id.clone(),
+        candidate_id: candidate_id.clone(),
+        expected_order: vec![],
+        extract_to: None,
+        expected_build_id: None,
+        expected_binary_sha256: Some(parsed_hash),
+        allow_dev_bundle: false,
+    })
+    .expect("matching SHA256SUMS should pass");
+
+    let sums_wrong_path = tmp.path().join("SHA256SUMS-wrong.txt");
+    fs::write(
+        &sums_wrong_path,
+        format!("{}  exam-service-windows.exe\n", "9".repeat(64)),
+    )
+    .unwrap();
+    let wrong_hash = parse_exam_service_sha256_from_sums(&sums_wrong_path).unwrap();
+    let err = verify_bundle(&VerifyBundleRequest {
+        bundle_path: official_path,
+        bundle_key: bundle_priv,
+        session_id,
+        exam_id: exam_id.clone(),
+        candidate_id: candidate_id.clone(),
+        expected_order: vec![],
+        extract_to: None,
+        expected_build_id: None,
+        expected_binary_sha256: Some(wrong_hash),
+        allow_dev_bundle: false,
+    })
+    .unwrap_err();
+    assert!(matches!(err, BundleError::AttestationFailed(_)));
+
+    // 3. local_ai_detected = true in manifest -> ALWAYS FAIL even with allow_dev_bundle=true
+    let mut ai_manifest = official_manifest.clone();
+    ai_manifest.local_ai_detected = true;
+    let enc_ai = build_encrypted_bundle_v2(
+        &bundle_pub,
+        &ai_manifest,
+        &[
+            ("solution.py".into(), sol_bytes.clone()),
+            ("audit.jsonl".into(), good_audit.clone()),
+        ],
+    )
+    .unwrap();
+    let ai_path = tmp.path().join("local_ai.exambundle");
+    fs::write(&ai_path, &enc_ai).unwrap();
+    let err = verify_bundle(&VerifyBundleRequest {
+        bundle_path: ai_path,
+        bundle_key: bundle_priv,
+        session_id,
+        exam_id: exam_id.clone(),
+        candidate_id: candidate_id.clone(),
+        expected_order: vec![],
+        extract_to: None,
+        expected_build_id: None,
+        expected_binary_sha256: None,
+        allow_dev_bundle: true,
+    })
+    .unwrap_err();
+    assert!(matches!(err, BundleError::AttestationFailed(_)));
+
+    // 4. gpu_anomaly_detected = true in manifest -> ALWAYS FAIL even with allow_dev_bundle=true
+    let mut gpu_manifest = official_manifest.clone();
+    gpu_manifest.gpu_anomaly_detected = true;
+    let enc_gpu = build_encrypted_bundle_v2(
+        &bundle_pub,
+        &gpu_manifest,
+        &[
+            ("solution.py".into(), sol_bytes.clone()),
+            ("audit.jsonl".into(), good_audit),
+        ],
+    )
+    .unwrap();
+    let gpu_path = tmp.path().join("gpu_anomaly.exambundle");
+    fs::write(&gpu_path, &enc_gpu).unwrap();
+    let err = verify_bundle(&VerifyBundleRequest {
+        bundle_path: gpu_path,
+        bundle_key: bundle_priv,
+        session_id,
+        exam_id: exam_id.clone(),
+        candidate_id: candidate_id.clone(),
+        expected_order: vec![],
+        extract_to: None,
+        expected_build_id: None,
+        expected_binary_sha256: None,
+        allow_dev_bundle: true,
+    })
+    .unwrap_err();
+    assert!(matches!(err, BundleError::AttestationFailed(_)));
+
+    // 5. AuditEventKind::LocalAiDetected in audit.jsonl -> ALWAYS FAIL
+    let ai_audit = build_valid_audit_jsonl(
+        session_id,
+        &[AuditEventKind::SessionCreated, AuditEventKind::LocalAiDetected],
+    );
+    let enc_ai_audit = build_encrypted_bundle_v2(
+        &bundle_pub,
+        &official_manifest,
+        &[
+            ("solution.py".into(), sol_bytes.clone()),
+            ("audit.jsonl".into(), ai_audit),
+        ],
+    )
+    .unwrap();
+    let ai_audit_path = tmp.path().join("ai_audit.exambundle");
+    fs::write(&ai_audit_path, &enc_ai_audit).unwrap();
+    let err = verify_bundle(&VerifyBundleRequest {
+        bundle_path: ai_audit_path,
+        bundle_key: bundle_priv,
+        session_id,
+        exam_id: exam_id.clone(),
+        candidate_id: candidate_id.clone(),
+        expected_order: vec![],
+        extract_to: None,
+        expected_build_id: None,
+        expected_binary_sha256: None,
+        allow_dev_bundle: true,
+    })
+    .unwrap_err();
+    assert!(matches!(err, BundleError::AuditLogInvalid(_)));
+
+    // 6. AuditEventKind::GpuAnomalyDetected in audit.jsonl -> ALWAYS FAIL
+    let gpu_audit = build_valid_audit_jsonl(
+        session_id,
+        &[
+            AuditEventKind::SessionCreated,
+            AuditEventKind::GpuAnomalyDetected,
+        ],
+    );
+    let enc_gpu_audit = build_encrypted_bundle_v2(
+        &bundle_pub,
+        &official_manifest,
+        &[
+            ("solution.py".into(), sol_bytes),
+            ("audit.jsonl".into(), gpu_audit),
+        ],
+    )
+    .unwrap();
+    let gpu_audit_path = tmp.path().join("gpu_audit.exambundle");
+    fs::write(&gpu_audit_path, &enc_gpu_audit).unwrap();
+    let err = verify_bundle(&VerifyBundleRequest {
+        bundle_path: gpu_audit_path,
+        bundle_key: bundle_priv,
+        session_id,
+        exam_id,
+        candidate_id,
+        expected_order: vec![],
+        extract_to: None,
+        expected_build_id: None,
+        expected_binary_sha256: None,
+        allow_dev_bundle: true,
+    })
+    .unwrap_err();
+    assert!(matches!(err, BundleError::AuditLogInvalid(_)));
 }

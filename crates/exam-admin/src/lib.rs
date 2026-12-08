@@ -36,10 +36,15 @@ fn build_and_validate_payload(
     candidate_id: impl Into<String>,
     candidate_name: impl Into<String>,
     valid_hours: u64,
+    required_build_id: Option<String>,
     now: DateTime<Utc>,
 ) -> Result<SignedTokenPayload, CryptoError> {
     let valid_hours = valid_hours.max(1);
     let expires_at = now + Duration::hours(valid_hours as i64);
+
+    let required_build_id = required_build_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     let payload = SignedTokenPayload {
         token_id: Uuid::new_v4(),
@@ -62,6 +67,7 @@ fn build_and_validate_payload(
         issued_at: now,
         expires_at,
         allow_recovery: false,
+        required_build_id,
     };
 
     // If scheduled_start is in the future, validate invariants at max(now, scheduled_start)
@@ -108,7 +114,36 @@ pub fn issue_candidate_token(
     valid_hours: u64,
     now: DateTime<Utc>,
 ) -> Result<IssuedToken, CryptoError> {
-    let payload = build_and_validate_payload(exam, candidate_id, candidate_name, valid_hours, now)?;
+    issue_candidate_token_with_build_id(
+        exam,
+        signing_private,
+        candidate_id,
+        candidate_name,
+        valid_hours,
+        None,
+        now,
+    )
+}
+
+/// Issues a unique candidate-bound Ed25519 signed one-time token (`EXAM2.<payload>.<sig>`,
+/// `allow_recovery: false`) with an optional `required_build_id` constraint.
+pub fn issue_candidate_token_with_build_id(
+    exam: &ExamDefinition,
+    signing_private: &[u8; KEY_LEN],
+    candidate_id: impl Into<String>,
+    candidate_name: impl Into<String>,
+    valid_hours: u64,
+    required_build_id: Option<String>,
+    now: DateTime<Utc>,
+) -> Result<IssuedToken, CryptoError> {
+    let payload = build_and_validate_payload(
+        exam,
+        candidate_id,
+        candidate_name,
+        valid_hours,
+        required_build_id,
+        now,
+    )?;
     let raw_token = sign_token_ed25519(&payload, signing_private)?;
     Ok(build_issued_token(payload, raw_token))
 }
@@ -123,7 +158,8 @@ pub fn issue_candidate_token_hmac(
     valid_hours: u64,
     now: DateTime<Utc>,
 ) -> Result<IssuedToken, CryptoError> {
-    let payload = build_and_validate_payload(exam, candidate_id, candidate_name, valid_hours, now)?;
+    let payload =
+        build_and_validate_payload(exam, candidate_id, candidate_name, valid_hours, None, now)?;
     let raw_token = sign_token(&payload, signing_key)?;
     Ok(build_issued_token(payload, raw_token))
 }

@@ -85,6 +85,10 @@ pub struct SessionAttestation {
     pub anti_vm_passed: bool,
     pub clock_tampering_detected: bool,
     pub environment_violations_detected: bool,
+    #[serde(default)]
+    pub local_ai_detected: bool,
+    #[serde(default)]
+    pub gpu_anomaly_detected: bool,
 }
 
 /// Full persisted session record stored atomically in `state/current_session.json`.
@@ -318,6 +322,10 @@ pub struct BundleManifest {
     #[serde(default)]
     pub environment_violations_detected: bool,
     #[serde(default)]
+    pub local_ai_detected: bool,
+    #[serde(default)]
+    pub gpu_anomaly_detected: bool,
+    #[serde(default)]
     pub audit_log_included: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audit_log_sha256: Option<String>,
@@ -485,6 +493,8 @@ pub fn create_workspace_bundle(
             anti_vm_passed: att.anti_vm_passed,
             clock_tampering_detected: att.clock_tampering_detected,
             environment_violations_detected: att.environment_violations_detected,
+            local_ai_detected: att.local_ai_detected,
+            gpu_anomaly_detected: att.gpu_anomaly_detected,
             audit_log_included,
             audit_log_sha256: audit_log_sha256.clone(),
         };
@@ -515,6 +525,8 @@ pub fn create_workspace_bundle(
         anti_vm_passed: att.anti_vm_passed,
         clock_tampering_detected: att.clock_tampering_detected,
         environment_violations_detected: att.environment_violations_detected,
+        local_ai_detected: att.local_ai_detected,
+        gpu_anomaly_detected: att.gpu_anomaly_detected,
         audit_log_included,
         audit_log_sha256,
     };

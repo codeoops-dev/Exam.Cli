@@ -318,6 +318,8 @@ async fn e2e_service_runtime_auto_finalizes_expired_session_without_clients() {
         enforce_anti_vm: false,
         auto_open_source_file: false,
         clear_clipboard_on_start: false,
+        block_clipboard_during_exam: false,
+        gpu_sustained_limit_secs: 1200,
         scheduled_exams: Vec::new(),
     };
 

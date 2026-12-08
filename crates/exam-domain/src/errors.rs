@@ -19,6 +19,8 @@ pub enum EnvironmentViolation {
     RemoteDesktop(String),
     /// Prohibited remote control or screen-sharing tool detected (AnyDesk, TeamViewer, etc.).
     RemoteControlTool(String),
+    /// Prohibited local AI runtime or LLM server detected (Ollama, LM Studio, llama.cpp, etc.).
+    LocalAi(String),
 }
 
 impl fmt::Display for EnvironmentViolation {
@@ -30,6 +32,7 @@ impl fmt::Display for EnvironmentViolation {
             Self::RemoteControlTool(detail) => {
                 write!(f, "remote control tool detected: {detail}")
             }
+            Self::LocalAi(detail) => write!(f, "local AI runtime detected: {detail}"),
         }
     }
 }
@@ -103,4 +106,8 @@ pub enum DomainError {
     /// Encrypted exam bundle verification failed.
     #[error("bundle verification failed: {0}")]
     BundleVerificationFailed(String),
+
+    /// Running binary build ID does not match the official build required by the exam token.
+    #[error("build version mismatch: expected {expected}, actual {actual}")]
+    BuildVersionMismatch { expected: String, actual: String },
 }

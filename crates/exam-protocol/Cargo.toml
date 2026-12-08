@@ -1,6 +1,6 @@
 [package]
 name = "exam-protocol"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "IPC communication protocol contract between exam-cli and exam-service."
 

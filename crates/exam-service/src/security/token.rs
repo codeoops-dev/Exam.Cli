@@ -247,6 +247,7 @@ mod tests {
             issued_at: now - Duration::minutes(10),
             expires_at: now + Duration::hours(1),
             allow_recovery: false,
+            required_build_id: None,
         }
     }
 

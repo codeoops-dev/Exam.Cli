@@ -14,9 +14,9 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use chrono::{DateTime, Utc};
 use exam_domain::{
-    format_receipt_code, AuditEventKind, DomainError, ExamAvailability, ExamConfig,
-    ExamDependency, ExamLanguage, ExamSession, ExamToken, ScheduledExam,
-    SessionState, SignedResultEnvelope, SignedTokenPayload,
+    format_receipt_code, AuditEventKind, DomainError, EnvironmentViolation, ExamAvailability,
+    ExamConfig, ExamDependency, ExamLanguage, ExamSession, ExamToken, ScheduledExam, SessionState,
+    SignedResultEnvelope, SignedTokenPayload,
 };
 use exam_protocol::{
     ExamAvailabilityDto, ExamPublicInfo, ExamResultDto, FileCheckDto, ProtocolError,
@@ -37,7 +37,8 @@ use crate::security::{
     encrypt_bundle, encrypt_bundle_x25519, ensure_path_within, generate_key, hash_token,
     is_ed25519_token, is_signed_token, sha256_hex, sync_server_time, verify_signed_result,
     verify_signed_token, verify_signed_token_ed25519, AllowAllProbe, CryptoError, EnvironmentProbe,
-    PipelineFailure, StartPipeline, TokenError, AES256_KEY_LEN, DEFAULT_DEMO_SIGNING_KEY,
+    GpuAnomalyTracker, GpuMonitorAction, GpuProbe, NoopGpuProbe, PipelineFailure, StartPipeline,
+    TokenError, AES256_KEY_LEN, DEFAULT_DEMO_SIGNING_KEY, DEFAULT_GPU_SUSTAINED_LIMIT_SECS,
     X25519_KEY_LEN,
 };
 use crate::storage::{
@@ -222,6 +223,8 @@ pub struct CoordinatorOptions {
     pub enforce_anti_vm: bool,
     pub auto_open_source_file: bool,
     pub clear_clipboard_on_start: bool,
+    pub block_clipboard_during_exam: bool,
+    pub gpu_sustained_limit_secs: u64,
     pub scheduled_exams: Vec<ScheduledExam>,
 }
 
@@ -239,6 +242,8 @@ impl Default for CoordinatorOptions {
             enforce_anti_vm: false,
             auto_open_source_file: false,
             clear_clipboard_on_start: false,
+            block_clipboard_during_exam: false,
+            gpu_sustained_limit_secs: DEFAULT_GPU_SUSTAINED_LIMIT_SECS,
             scheduled_exams: Vec::new(),
         }
     }
@@ -259,11 +264,17 @@ struct CoordinatorInner {
     server: Arc<dyn ExamServerClient>,
     env_probe: Arc<dyn EnvironmentProbe>,
     lockdown: Arc<dyn LockdownProvider>,
+    gpu_probe: Arc<dyn GpuProbe>,
+    gpu_tracker: GpuAnomalyTracker,
+    last_gpu_sample: Option<Instant>,
     enforce_lockdown: bool,
     enforce_anti_vm: bool,
     offline_demo_mode: bool,
     auto_open_source_file: bool,
     clear_clipboard_on_start: bool,
+    block_clipboard_during_exam: bool,
+    last_clipboard_clear: Option<Instant>,
+    clipboard_blocked_logged: bool,
     scheduled_exams: Vec<ScheduledExam>,
     server_url: Option<String>,
     service_binary_sha256: String,
@@ -297,13 +308,33 @@ impl SessionCoordinator {
         )
     }
 
-    /// Initializes the coordinator with full security options, environment probe, and lockdown provider.
+    /// Initializes the coordinator with full security options, environment probe, and lockdown provider
+    /// (uses `NoopGpuProbe`).
     pub fn with_options(
         data_dir: impl Into<PathBuf>,
         options: CoordinatorOptions,
         server: Arc<dyn ExamServerClient>,
         env_probe: Arc<dyn EnvironmentProbe>,
         lockdown: Arc<dyn LockdownProvider>,
+    ) -> Result<Self, CoordinatorError> {
+        Self::with_all_providers(
+            data_dir,
+            options,
+            server,
+            env_probe,
+            lockdown,
+            Arc::new(NoopGpuProbe),
+        )
+    }
+
+    /// Initializes the coordinator with all platform providers (including [`GpuProbe`]).
+    pub fn with_all_providers(
+        data_dir: impl Into<PathBuf>,
+        options: CoordinatorOptions,
+        server: Arc<dyn ExamServerClient>,
+        env_probe: Arc<dyn EnvironmentProbe>,
+        lockdown: Arc<dyn LockdownProvider>,
+        gpu_probe: Arc<dyn GpuProbe>,
     ) -> Result<Self, CoordinatorError> {
         let store = StateStore::with_workspace_root(data_dir, options.workspace_root)?;
         let mut audit = AuditLog::open(store.audit_log_path())?;
@@ -421,11 +452,17 @@ impl SessionCoordinator {
                 server,
                 env_probe,
                 lockdown,
+                gpu_probe,
+                gpu_tracker: GpuAnomalyTracker::new(options.gpu_sustained_limit_secs),
+                last_gpu_sample: None,
                 enforce_lockdown: options.enforce_lockdown,
                 enforce_anti_vm: options.enforce_anti_vm,
                 offline_demo_mode: options.offline_demo_mode,
                 auto_open_source_file: options.auto_open_source_file,
                 clear_clipboard_on_start: options.clear_clipboard_on_start,
+                block_clipboard_during_exam: options.block_clipboard_during_exam,
+                last_clipboard_clear: None,
+                clipboard_blocked_logged: false,
                 scheduled_exams,
                 server_url: options.server_url,
                 service_binary_sha256,
@@ -474,6 +511,12 @@ impl SessionCoordinator {
                         }
                         if let Err(err) = coordinator.check_runtime_environment().await {
                             error!(error = %err, "Error during background environment check");
+                        }
+                        if let Err(err) = coordinator.check_gpu_anomaly().await {
+                            error!(error = %err, "Error during background GPU anomaly check");
+                        }
+                        if let Err(err) = coordinator.check_continuous_clipboard_block().await {
+                            error!(error = %err, "Error during continuous clipboard blocking");
                         }
                     }
                     changed = shutdown_rx.changed() => {
@@ -583,8 +626,11 @@ impl SessionCoordinator {
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join("; ");
+            let has_local_ai = violations
+                .iter()
+                .any(|v| matches!(v, EnvironmentViolation::LocalAi(_)));
             let session_id = guard.current.as_ref().unwrap().session.id;
-            warn!(%session_id, %detail, "Prohibited runtime environment detected mid-exam; invalidating session");
+            warn!(%session_id, %detail, has_local_ai, "Prohibited runtime environment detected mid-exam; invalidating session");
 
             guard.audit.append(
                 now,
@@ -592,6 +638,14 @@ impl SessionCoordinator {
                 AuditEventKind::EnvironmentViolationDetected,
                 Some(detail.clone()),
             )?;
+            if has_local_ai {
+                guard.audit.append(
+                    now,
+                    Some(session_id),
+                    AuditEventKind::LocalAiDetected,
+                    Some(detail.clone()),
+                )?;
+            }
 
             let reason = format!("prohibited environment detected during exam: {detail}");
             {
@@ -599,6 +653,9 @@ impl SessionCoordinator {
                 let _ = rec.session.invalidate(reason.clone(), now);
                 if let Some(att) = rec.attestation.as_mut() {
                     att.environment_violations_detected = true;
+                    if has_local_ai {
+                        att.local_ai_detected = true;
+                    }
                 }
             }
             guard.started_instant = None;
@@ -622,6 +679,143 @@ impl SessionCoordinator {
         }
 
         Ok(false)
+    }
+
+    /// Periodically clears the OS clipboard (~every 1s) while an exam is `Running` with
+    /// real OS lockdown enforced and `block_clipboard_during_exam == true`.
+    pub async fn check_continuous_clipboard_block(&self) -> Result<bool, CoordinatorError> {
+        let mut guard = self.inner.lock().await;
+        if !guard.block_clipboard_during_exam
+            || !guard.enforce_lockdown
+            || !guard.lockdown.is_enforced()
+        {
+            return Ok(false);
+        }
+        let Some(session_id) = guard
+            .current
+            .as_ref()
+            .filter(|r| r.session.state == SessionState::Running)
+            .map(|r| r.session.id)
+        else {
+            return Ok(false);
+        };
+
+        let due = guard
+            .last_clipboard_clear
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(1));
+        if !due {
+            return Ok(false);
+        }
+
+        let _ = clear_clipboard();
+        guard.last_clipboard_clear = Some(Instant::now());
+
+        if !guard.clipboard_blocked_logged {
+            guard.clipboard_blocked_logged = true;
+            let now = Utc::now();
+            if let Some(rec) = guard.current.as_mut() {
+                rec.session.record_event(
+                    AuditEventKind::ClipboardBlocked,
+                    Some("continuous clipboard blocking active during exam".to_string()),
+                    now,
+                );
+            }
+            guard.audit.append(
+                now,
+                Some(session_id),
+                AuditEventKind::ClipboardBlocked,
+                Some("continuous clipboard blocking active during exam".to_string()),
+            )?;
+        }
+
+        Ok(true)
+    }
+
+    /// Samples GPU telemetry via [`GpuProbe`] and evaluates sustained high-GPU + high-VRAM
+    /// usage via [`GpuAnomalyTracker`]: warns at 50% and terminates the exam at 100%.
+    pub async fn check_gpu_anomaly(&self) -> Result<GpuMonitorAction, CoordinatorError> {
+        let mut guard = self.inner.lock().await;
+        let Some(session_id) = guard
+            .current
+            .as_ref()
+            .filter(|r| r.session.state == SessionState::Running)
+            .map(|r| r.session.id)
+        else {
+            return Ok(GpuMonitorAction::None);
+        };
+
+        let Some(sample) = guard.gpu_probe.sample() else {
+            return Ok(GpuMonitorAction::None);
+        };
+
+        let now_instant = Instant::now();
+        let elapsed_secs = guard
+            .last_gpu_sample
+            .map(|prev| now_instant.saturating_duration_since(prev).as_secs().max(1))
+            .unwrap_or(1);
+        guard.last_gpu_sample = Some(now_instant);
+
+        let action = guard.gpu_tracker.record_sample(&sample, elapsed_secs);
+        let now = Utc::now();
+
+        match &action {
+            GpuMonitorAction::None => {}
+            GpuMonitorAction::Warning(detail) => {
+                warn!(%session_id, %detail, "Sustained GPU+VRAM anomaly warning (50% threshold)");
+                if let Some(rec) = guard.current.as_mut() {
+                    rec.session.record_event(
+                        AuditEventKind::GpuAnomalyWarning,
+                        Some(detail.clone()),
+                        now,
+                    );
+                }
+                guard.audit.append(
+                    now,
+                    Some(session_id),
+                    AuditEventKind::GpuAnomalyWarning,
+                    Some(detail.clone()),
+                )?;
+            }
+            GpuMonitorAction::Terminate(detail) => {
+                warn!(%session_id, %detail, "Sustained GPU+VRAM anomaly exceeded limit; invalidating session");
+                guard.audit.append(
+                    now,
+                    Some(session_id),
+                    AuditEventKind::GpuAnomalyDetected,
+                    Some(detail.clone()),
+                )?;
+
+                let reason = format!(
+                    "sustained anomalous GPU/VRAM compute detected during exam: {detail}"
+                );
+                {
+                    let rec = guard.current.as_mut().unwrap();
+                    let _ = rec.session.invalidate(reason.clone(), now);
+                    if let Some(att) = rec.attestation.as_mut() {
+                        att.gpu_anomaly_detected = true;
+                        att.environment_violations_detected = true;
+                    }
+                }
+                guard.started_instant = None;
+                guard.started_utc = None;
+
+                guard.audit.append(
+                    now,
+                    Some(session_id),
+                    AuditEventKind::SessionInvalidated,
+                    Some(reason),
+                )?;
+                disable_lockdown_if_active(
+                    &mut guard,
+                    now,
+                    "lockdown released after GPU anomaly invalidation",
+                )?;
+                let rec_clone = guard.current.as_ref().unwrap().clone();
+                guard.store.save_current_session(&rec_clone)?;
+            }
+        }
+
+        Ok(action)
     }
 
     /// Validates and processes a single IPC [`RequestEnvelope`], always returning a
@@ -825,6 +1019,17 @@ impl SessionCoordinator {
                     };
                     match verify_signed_token_ed25519(&raw_token, &verifying_key, now) {
                         Ok(payload) => {
+                            if let Some(ref expected) = payload.required_build_id {
+                                let actual = build_id();
+                                if expected != actual {
+                                    return Err(PipelineFailure::new(
+                                        ProtocolErrorCode::VersionMismatch,
+                                        format!(
+                                            "official build mismatch: this exam requires build '{expected}', but exam-service is '{actual}'. Please run 'exam-cli update' to install the official release."
+                                        ),
+                                    ));
+                                }
+                            }
                             let cand = payload.candidate_id.clone();
                             let prov = provision_from_signed_payload(
                                 &payload,
@@ -854,6 +1059,17 @@ impl SessionCoordinator {
                 } else if is_signed_token(&raw_token) {
                     match verify_signed_token(&raw_token, &guard.signing_key, now) {
                         Ok(payload) => {
+                            if let Some(ref expected) = payload.required_build_id {
+                                let actual = build_id();
+                                if expected != actual {
+                                    return Err(PipelineFailure::new(
+                                        ProtocolErrorCode::VersionMismatch,
+                                        format!(
+                                            "official build mismatch: this exam requires build '{expected}', but exam-service is '{actual}'. Please run 'exam-cli update' to install the official release."
+                                        ),
+                                    ));
+                                }
+                            }
                             let cand = payload.candidate_id.clone();
                             let prov = provision_from_signed_payload(
                                 &payload,
@@ -1067,6 +1283,8 @@ impl SessionCoordinator {
             anti_vm_passed: completed.anti_vm_passed,
             clock_tampering_detected: initial_clock_drift_detail.is_some(),
             environment_violations_detected: false,
+            local_ai_detected: false,
+            gpu_anomaly_detected: false,
         };
 
         let persisted = PersistedSession {
@@ -1129,6 +1347,10 @@ impl SessionCoordinator {
         guard.started_instant = Some(Instant::now());
         guard.started_utc = Some(now);
         guard.clock_tamper_logged = false;
+        guard.gpu_tracker.reset();
+        guard.last_gpu_sample = None;
+        guard.last_clipboard_clear = None;
+        guard.clipboard_blocked_logged = false;
 
         let remaining = compute_remaining_seconds(&guard, &persisted, now);
         let snapshot = build_snapshot(
@@ -2371,7 +2593,7 @@ mod tests {
 
     use chrono::Duration as ChronoDuration;
     use ed25519_dalek::SigningKey;
-    use exam_domain::{EnvironmentViolation, ExamResultRecord};
+    use exam_domain::ExamResultRecord;
     use rand::rngs::OsRng;
     use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
     use zip::ZipArchive;
@@ -2379,7 +2601,7 @@ mod tests {
     use super::*;
     use crate::security::{
         decrypt_bundle, decrypt_bundle_x25519, sign_result_ed25519, sign_token, sign_token_ed25519,
-        MockEnvironmentProbe, BUNDLE_FORMAT_VERSION_V2,
+        GpuSample, MockEnvironmentProbe, MockGpuProbe, BUNDLE_FORMAT_VERSION_V2,
     };
     use crate::storage::BundleManifest;
 
@@ -2532,6 +2754,7 @@ mod tests {
             issued_at: now - ChronoDuration::minutes(10),
             expires_at: now + ChronoDuration::hours(1),
             allow_recovery: false,
+            required_build_id: None,
         };
         let exam2_token =
             sign_token_ed25519(&payload, &ed_signing.to_bytes()).expect("sign EXAM2 token");
@@ -2750,6 +2973,7 @@ mod tests {
             issued_at: now - ChronoDuration::minutes(10),
             expires_at: now + ChronoDuration::hours(1),
             allow_recovery: false,
+            required_build_id: None,
         };
         let signed = sign_token(&payload, &signing_key).expect("sign");
 
@@ -2938,5 +3162,168 @@ mod tests {
         clear_readonly_recursive(&workspace_path);
         let _ = tx.send(true);
         let _ = monitor.await;
+    }
+
+    #[tokio::test]
+    async fn required_build_id_mismatch_is_rejected_with_version_mismatch() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ed_signing = SigningKey::generate(&mut OsRng);
+        let ed_verifying_b64 = encode_key_base64(ed_signing.verifying_key().as_bytes());
+
+        let opts = CoordinatorOptions {
+            token_verifying_key_base64: Some(ed_verifying_b64),
+            ..CoordinatorOptions::default()
+        };
+        let coord = SessionCoordinator::with_options(
+            tmp.path(),
+            opts,
+            Arc::new(LocalOfflineServer::default()),
+            Arc::new(AllowAllProbe),
+            Arc::new(DryRunLockdownProvider::new()),
+        )
+        .expect("coord");
+
+        let now = Utc::now();
+        let payload = SignedTokenPayload {
+            token_id: Uuid::new_v4(),
+            exam_id: "PY900-OFFICIAL".into(),
+            exam_title: "Official Build Enforced Exam".into(),
+            language: ExamLanguage::Python,
+            candidate_id: "stu-1".into(),
+            candidate_name: "Student".into(),
+            source_filename: "solution.py".into(),
+            prompt_filename: "QUESTIONS.md".into(),
+            duration_secs: 1800,
+            packaging_order: vec!["solution.py".into(), "QUESTIONS.md".into()],
+            dependencies: vec![],
+            scheduled_start: Some(now - ChronoDuration::minutes(5)),
+            scheduled_end: Some(now + ChronoDuration::hours(2)),
+            issued_at: now - ChronoDuration::minutes(10),
+            expires_at: now + ChronoDuration::hours(1),
+            allow_recovery: false,
+            required_build_id: Some("OFFICIAL-v9.9.9-deadbeef".into()),
+        };
+        let token = sign_token_ed25519(&payload, &ed_signing.to_bytes()).expect("sign");
+
+        let resp = coord
+            .handle_request(RequestEnvelope::new(Request::Start {
+                token,
+                candidate_id: None,
+                accept_lockdown: true,
+            }))
+            .await;
+        match resp.payload {
+            Response::Error { code, message } => {
+                assert_eq!(code, ProtocolErrorCode::VersionMismatch);
+                assert!(message.contains("exam-cli update"));
+            }
+            other => panic!("expected VersionMismatch, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn mid_exam_local_ai_and_sustained_gpu_anomaly_invalidate_session() {
+        // Case 1: Mid-exam Local AI detected
+        {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let probe = Arc::new(MockEnvironmentProbe::allow());
+            let lockdown = Arc::new(DryRunLockdownProvider::new());
+            let opts = CoordinatorOptions {
+                enforce_lockdown: true,
+                enforce_anti_vm: true,
+                ..CoordinatorOptions::default()
+            };
+            let coord = SessionCoordinator::with_options(
+                tmp.path(),
+                opts,
+                Arc::new(LocalOfflineServer::default()),
+                probe.clone(),
+                lockdown.clone(),
+            )
+            .expect("coord");
+
+            let resp = coord
+                .handle_request(RequestEnvelope::new(Request::Start {
+                    token: "LOCAL-AI-TEST-01".into(),
+                    candidate_id: Some("stu-ai".into()),
+                    accept_lockdown: true,
+                }))
+                .await;
+            assert!(matches!(resp.payload, Response::Started(_)));
+
+            probe.set_violations(vec![EnvironmentViolation::LocalAi(
+                "Ollama listening on 127.0.0.1:11434".into(),
+            )]);
+            assert!(coord.check_runtime_environment().await.unwrap());
+            let persisted = coord.current_session().await.unwrap();
+            assert_eq!(persisted.session.state, SessionState::Invalidated);
+            assert!(persisted.attestation.unwrap().local_ai_detected);
+            assert!(!lockdown.is_active());
+        }
+
+        // Case 2: Mid-exam sustained GPU+VRAM anomaly warns at 50% and terminates at 100%
+        {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let gpu_probe = Arc::new(MockGpuProbe::new(Some(GpuSample {
+                gpu_util_percent: 10,
+                vram_used_mib: 500,
+                vram_total_mib: 8192,
+                top_compute_process: None,
+            })));
+            let lockdown = Arc::new(DryRunLockdownProvider::new());
+            let opts = CoordinatorOptions {
+                enforce_lockdown: true,
+                enforce_anti_vm: false,
+                gpu_sustained_limit_secs: 2,
+                ..CoordinatorOptions::default()
+            };
+            let coord = SessionCoordinator::with_all_providers(
+                tmp.path(),
+                opts,
+                Arc::new(LocalOfflineServer::default()),
+                Arc::new(AllowAllProbe),
+                lockdown.clone(),
+                gpu_probe.clone(),
+            )
+            .expect("coord");
+
+            let resp = coord
+                .handle_request(RequestEnvelope::new(Request::Start {
+                    token: "GPU-ANOM-TEST-01".into(),
+                    candidate_id: Some("stu-gpu".into()),
+                    accept_lockdown: true,
+                }))
+                .await;
+            assert!(matches!(resp.payload, Response::Started(_)));
+
+            // First sample captures baseline (500 MiB)
+            assert_eq!(
+                coord.check_gpu_anomaly().await.unwrap(),
+                GpuMonitorAction::None
+            );
+
+            // Switch to sustained anomalous load (90% GPU + 4000 MiB VRAM)
+            gpu_probe.set_sample(Some(GpuSample {
+                gpu_util_percent: 90,
+                vram_used_mib: 4000,
+                vram_total_mib: 8192,
+                top_compute_process: Some("python.exe".into()),
+            }));
+            // 1st anomalous tick (1s >= 50% of 2s) -> Warning
+            assert!(matches!(
+                coord.check_gpu_anomaly().await.unwrap(),
+                GpuMonitorAction::Warning(_)
+            ));
+            // 2nd anomalous tick (2s >= 100% of 2s) -> Terminate
+            assert!(matches!(
+                coord.check_gpu_anomaly().await.unwrap(),
+                GpuMonitorAction::Terminate(_)
+            ));
+
+            let persisted = coord.current_session().await.unwrap();
+            assert_eq!(persisted.session.state, SessionState::Invalidated);
+            assert!(persisted.attestation.unwrap().gpu_anomaly_detected);
+            assert!(!lockdown.is_active());
+        }
     }
 }

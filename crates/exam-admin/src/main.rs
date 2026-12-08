@@ -5,7 +5,9 @@ use std::process::ExitCode;
 
 use chrono::Utc;
 use clap::{ArgAction, Parser, Subcommand};
-use exam_admin::bundle::{verify_bundle, VerifyBundleRequest};
+use exam_admin::bundle::{
+    parse_exam_service_sha256_from_sums, verify_bundle, VerifyBundleRequest,
+};
 use exam_admin::crypto::{init_keys, load_key_from_file_or_b64};
 use exam_admin::exam::{
     create_exam, load_exam_definition, parse_language, save_exam_definition, CreateExamParams,
@@ -14,7 +16,7 @@ use exam_admin::registry::TokenRegistry;
 use exam_admin::results::{
     export_results, load_results_dir, parse_export_format, publish_result, PublishResultParams,
 };
-use exam_admin::{issue_candidate_token, issue_candidate_token_hmac};
+use exam_admin::{issue_candidate_token_hmac, issue_candidate_token_with_build_id};
 use uuid::Uuid;
 
 #[derive(Debug, Parser)]
@@ -109,6 +111,10 @@ enum Commands {
         /// Issue a legacy v1 HMAC-SHA256 token (EXAM1.*) instead of Ed25519 (EXAM2.*).
         #[arg(long = "legacy-hmac", default_value_t = false)]
         legacy_hmac: bool,
+
+        /// Optional official build ID required by exam-service before starting (e.g. OFFICIAL-v0.2.0-abc12345).
+        #[arg(long = "required-build-id")]
+        required_build_id: Option<String>,
     },
 
     /// Display all issued candidate exam assignments from the organizer registry.
@@ -156,7 +162,11 @@ enum Commands {
         #[arg(long = "expected-binary-sha256")]
         expected_binary_sha256: Option<String>,
 
-        /// Allow development/dry-run bundles (skips requiring lockdown_enforced, anti_vm_passed, pipeline_digest, and audit.jsonl).
+        /// Optional path to a GitHub Release SHA256SUMS-<os>.txt file; extracts exam-service* hash and verifies manifest.service_binary_sha256.
+        #[arg(long = "sha256sums")]
+        sha256sums: Option<PathBuf>,
+
+        /// Allow development/dry-run bundles (skips requiring official release build, lockdown_enforced, anti_vm_passed, pipeline_digest, and audit.jsonl).
         #[arg(long = "allow-dev-bundle", default_value_t = false)]
         allow_dev_bundle: bool,
     },
@@ -336,6 +346,7 @@ fn run(cli: Cli) -> Result<(), RunError> {
             valid_hours,
             registry,
             legacy_hmac,
+            required_build_id,
         } => {
             let exam_def =
                 load_exam_definition(&exam).map_err(|e| RunError::General(e.to_string()))?;
@@ -352,12 +363,13 @@ fn run(cli: Cli) -> Result<(), RunError> {
                     Utc::now(),
                 )
             } else {
-                issue_candidate_token(
+                issue_candidate_token_with_build_id(
                     &exam_def,
                     &key,
                     candidate_id,
                     candidate_name,
                     valid_hours,
+                    required_build_id,
                     Utc::now(),
                 )
             }
@@ -404,10 +416,32 @@ fn run(cli: Cli) -> Result<(), RunError> {
             extract_to,
             expected_build_id,
             expected_binary_sha256,
+            sha256sums,
             allow_dev_bundle,
         } => {
             let key = load_key_from_file_or_b64(&bundle_key)
                 .map_err(|e| RunError::VerificationFailed(e.to_string()))?;
+
+            let resolved_binary_sha256 = match (expected_binary_sha256, sha256sums) {
+                (Some(explicit), Some(sums_path)) => {
+                    let from_sums = parse_exam_service_sha256_from_sums(&sums_path)
+                        .map_err(|e| RunError::VerificationFailed(e.to_string()))?;
+                    if !explicit.trim().eq_ignore_ascii_case(&from_sums) {
+                        return Err(RunError::VerificationFailed(format!(
+                            "--expected-binary-sha256 ('{}') conflicts with --sha256sums ('{}')",
+                            explicit.trim(),
+                            from_sums
+                        )));
+                    }
+                    Some(from_sums)
+                }
+                (Some(explicit), None) => Some(explicit),
+                (None, Some(sums_path)) => Some(
+                    parse_exam_service_sha256_from_sums(&sums_path)
+                        .map_err(|e| RunError::VerificationFailed(e.to_string()))?,
+                ),
+                (None, None) => None,
+            };
 
             let req = VerifyBundleRequest {
                 bundle_path: bundle,
@@ -418,7 +452,7 @@ fn run(cli: Cli) -> Result<(), RunError> {
                 expected_order,
                 extract_to,
                 expected_build_id,
-                expected_binary_sha256,
+                expected_binary_sha256: resolved_binary_sha256,
                 allow_dev_bundle,
             };
 
@@ -580,6 +614,8 @@ mod tests {
             "12",
             "--registry",
             "registry.json",
+            "--required-build-id",
+            "OFFICIAL-v0.2.0-abc12345",
         ])
         .expect("issue-token");
         assert!(matches!(cli.command, Commands::IssueToken { .. }));
@@ -610,6 +646,8 @@ mod tests {
             "OFFICIAL-v1.0.0",
             "--expected-binary-sha256",
             "abcdef0123456789",
+            "--sha256sums",
+            "SHA256SUMS-windows.txt",
             "--allow-dev-bundle",
         ])
         .expect("verify-bundle");

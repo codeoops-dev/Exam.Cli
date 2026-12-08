@@ -1,6 +1,6 @@
 [package]
 name = "exam-service"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Privileged Windows Service daemon managing offline exam sessions, timers, IPC, and encrypted submission bundles for Exam.Cli."
 

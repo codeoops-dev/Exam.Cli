@@ -1,7 +1,9 @@
 //! Anti-VM, Anti-Windows-Sandbox, and Anti-Remote-Desktop / Remote-Control detection
 //! across Windows, Linux, and macOS.
 
+use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use exam_domain::EnvironmentViolation;
 
@@ -36,6 +38,29 @@ const REMOTE_TOOL_MARKERS: &[(&str, &str)] = &[
     ("screensharingd", "macOS Screen Sharing"),
     ("ardagent", "Apple Remote Desktop"),
 ];
+
+/// Known local LLM / AI coding assistant process names (case-insensitive substring match).
+const LOCAL_AI_PROCESS_MARKERS: &[(&str, &str)] = &[
+    ("ollama_llama_server", "Ollama Llama Server"),
+    ("ollama", "Ollama"),
+    ("llama-server", "llama.cpp Server"),
+    ("llama-cli", "llama.cpp CLI"),
+    ("llamafile", "Llamafile"),
+    ("lmstudio", "LM Studio"),
+    ("lm studio", "LM Studio"),
+    ("gpt4all", "GPT4All"),
+    ("koboldcpp", "KoboldCpp"),
+    ("vllm", "vLLM"),
+    ("localai", "LocalAI"),
+    ("tabby", "Tabby AI"),
+    ("oobabooga", "Oobabooga"),
+    ("cursor", "Cursor AI"),
+    ("windsurf", "Windsurf AI"),
+    ("jan", "Jan AI"),
+];
+
+/// Well-known localhost TCP ports used by local LLM servers.
+const LOCAL_AI_PORTS: &[(u16, &str)] = &[(11434, "Ollama"), (1234, "LM Studio")];
 
 /// Abstraction for inspecting the host environment for prohibited VMs, sandboxes,
 /// Remote Desktop sessions, or remote-control tools.
@@ -145,7 +170,10 @@ impl EnvironmentProbe for WindowsEnvironmentProbe {
 
             if let Some(tasklist_csv) = query_windows_tasklist() {
                 violations.extend(detect_remote_tools(&tasklist_csv));
+                violations.extend(detect_local_ai_processes(&tasklist_csv));
             }
+
+            violations.extend(detect_local_ai_ports());
         }
 
         if violations.is_empty() {
@@ -198,7 +226,7 @@ impl EnvironmentProbe for LinuxEnvironmentProbe {
             ));
         }
 
-        // 4. Running remote-control processes
+        // 4. Running remote-control and local LLM processes
         if let Ok(out) = std::process::Command::new("ps")
             .args(["-eo", "comm"])
             .output()
@@ -206,8 +234,12 @@ impl EnvironmentProbe for LinuxEnvironmentProbe {
             if out.status.success() {
                 let procs = String::from_utf8_lossy(&out.stdout);
                 violations.extend(detect_remote_tools(&procs));
+                violations.extend(detect_local_ai_processes(&procs));
             }
         }
+
+        // 5. Listening local LLM ports
+        violations.extend(detect_local_ai_ports());
 
         if violations.is_empty() {
             Ok(())
@@ -257,7 +289,7 @@ impl EnvironmentProbe for MacOsEnvironmentProbe {
             }
         }
 
-        // 3. Running remote-control / screen sharing daemons
+        // 3. Running remote-control / screen sharing / local LLM daemons
         if let Ok(out) = std::process::Command::new("ps")
             .args(["-eo", "comm"])
             .output()
@@ -265,8 +297,12 @@ impl EnvironmentProbe for MacOsEnvironmentProbe {
             if out.status.success() {
                 let procs = String::from_utf8_lossy(&out.stdout);
                 violations.extend(detect_remote_tools(&procs));
+                violations.extend(detect_local_ai_processes(&procs));
             }
         }
+
+        // 4. Listening local LLM ports
+        violations.extend(detect_local_ai_ports());
 
         if violations.is_empty() {
             Ok(())
@@ -357,6 +393,61 @@ pub fn detect_remote_tools(process_output: &str) -> Vec<EnvironmentViolation> {
     violations
 }
 
+/// Scans process list lines (`tasklist /FO CSV /NH` or `ps -eo comm`) for local LLM
+/// servers and AI coding assistants.
+pub fn detect_local_ai_processes(process_output: &str) -> Vec<EnvironmentViolation> {
+    let mut violations = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+
+    for line in process_output.lines() {
+        let image_name = line
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .to_ascii_lowercase();
+        if image_name.is_empty() {
+            continue;
+        }
+        // Strip `.exe` for exact-short-name matching (e.g. `jan` so we don't match unrelated names)
+        let stem = image_name.strip_suffix(".exe").unwrap_or(&image_name);
+        for &(pattern, label) in LOCAL_AI_PROCESS_MARKERS {
+            let matched = if pattern == "jan" {
+                stem == "jan"
+            } else {
+                image_name.contains(pattern)
+            };
+            if matched && !seen.contains(&label) {
+                seen.push(label);
+                violations.push(EnvironmentViolation::LocalAi(format!(
+                    "{label} process '{image_name}' is running"
+                )));
+            }
+        }
+    }
+
+    violations
+}
+
+/// Probes localhost ports commonly used by local LLM servers (`11434` Ollama, `1234` LM Studio)
+/// with a fast 50ms connect timeout.
+pub fn detect_local_ai_ports() -> Vec<EnvironmentViolation> {
+    let mut violations = Vec::new();
+    let timeout = Duration::from_millis(50);
+
+    for &(port, label) in LOCAL_AI_PORTS {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        if TcpStream::connect_timeout(&addr, timeout).is_ok() {
+            violations.push(EnvironmentViolation::LocalAi(format!(
+                "{label} local LLM server listening on 127.0.0.1:{port}"
+            )));
+        }
+    }
+
+    violations
+}
+
 #[cfg(windows)]
 fn query_windows_bios_registry() -> Option<String> {
     let output = std::process::Command::new("reg")
@@ -434,6 +525,25 @@ mod tests {
             found[0],
             EnvironmentViolation::RemoteControlTool(_)
         ));
+    }
+
+    #[test]
+    fn detects_local_ai_processes() {
+        let csv = "\"explorer.exe\",\"1234\",\"Console\",\"1\",\"50,000 K\"\n\
+                   \"ollama.exe\",\"4444\",\"Console\",\"1\",\"120,000 K\"\n\
+                   \"llama-server.exe\",\"5555\",\"Console\",\"1\",\"512,000 K\"\n\
+                   \"Cursor.exe\",\"6666\",\"Console\",\"1\",\"200,000 K\"\n\
+                   \"jan.exe\",\"7777\",\"Console\",\"1\",\"100,000 K\"\n\
+                   \"janitor.exe\",\"8888\",\"Console\",\"1\",\"10,000 K\"";
+        let found = detect_local_ai_processes(csv);
+        assert_eq!(found.len(), 4);
+        assert!(found
+            .iter()
+            .all(|v| matches!(v, EnvironmentViolation::LocalAi(_))));
+
+        let clean = "\"code.exe\",\"100\",\"Console\",\"1\",\"50,000 K\"\n\
+                     \"python.exe\",\"101\",\"Console\",\"1\",\"20,000 K\"";
+        assert!(detect_local_ai_processes(clean).is_empty());
     }
 
     #[test]

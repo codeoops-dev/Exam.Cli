@@ -106,6 +106,10 @@ pub struct BundleManifest {
     #[serde(default)]
     pub environment_violations_detected: bool,
     #[serde(default)]
+    pub local_ai_detected: bool,
+    #[serde(default)]
+    pub gpu_anomaly_detected: bool,
+    #[serde(default)]
     pub audit_log_included: bool,
     pub files: Vec<ManifestFileEntry>,
 }
@@ -282,6 +286,16 @@ pub fn verify_audit_jsonl(bytes: &[u8]) -> Result<usize, BundleError> {
                     "disallowed event session_invalidated at line {line_no}"
                 )));
             }
+            AuditEventKind::LocalAiDetected => {
+                return Err(BundleError::AuditLogInvalid(format!(
+                    "disallowed event local_ai_detected at line {line_no}"
+                )));
+            }
+            AuditEventKind::GpuAnomalyDetected => {
+                return Err(BundleError::AuditLogInvalid(format!(
+                    "disallowed event gpu_anomaly_detected at line {line_no}"
+                )));
+            }
             _ => {}
         }
 
@@ -297,6 +311,44 @@ pub fn verify_audit_jsonl(bytes: &[u8]) -> Result<usize, BundleError> {
     }
 
     Ok(count)
+}
+
+/// Parses a GitHub Release `SHA256SUMS-<os>.txt` file and extracts the 64-character
+/// lowercase SHA-256 hex digest for `exam-service*`.
+pub fn parse_exam_service_sha256_from_sums(path: &Path) -> Result<String, BundleError> {
+    let content = fs::read_to_string(path)?;
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(hash_token) = parts.next() else {
+            continue;
+        };
+        let Some(file_token) = parts.next() else {
+            continue;
+        };
+        let cleaned_name = file_token
+            .trim_start_matches('*')
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(file_token);
+        if cleaned_name.to_ascii_lowercase().starts_with("exam-service") {
+            let hash_lower = hash_token.to_ascii_lowercase();
+            if hash_lower.len() == 64 && hash_lower.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Ok(hash_lower);
+            }
+            return Err(BundleError::AttestationFailed(format!(
+                "invalid SHA-256 digest for '{cleaned_name}' in {}",
+                path.display()
+            )));
+        }
+    }
+    Err(BundleError::AttestationFailed(format!(
+        "no exam-service* entry found in SHA256SUMS file {}",
+        path.display()
+    )))
 }
 
 /// Decrypts and strictly verifies a `.exambundle` file (auto-detecting v2 X25519 hybrid
@@ -382,7 +434,7 @@ pub fn verify_bundle(req: &VerifyBundleRequest) -> Result<VerificationReport, Bu
         });
     }
 
-    // Always reject bundles flagged for clock tampering or environment violations.
+    // Always reject bundles flagged for clock tampering, environment violations, local AI, or GPU anomalies.
     if manifest.clock_tampering_detected {
         return Err(BundleError::AttestationFailed(
             "manifest flags clock_tampering_detected = true".to_string(),
@@ -391,6 +443,16 @@ pub fn verify_bundle(req: &VerifyBundleRequest) -> Result<VerificationReport, Bu
     if manifest.environment_violations_detected {
         return Err(BundleError::AttestationFailed(
             "manifest flags environment_violations_detected = true".to_string(),
+        ));
+    }
+    if manifest.local_ai_detected {
+        return Err(BundleError::AttestationFailed(
+            "manifest flags local_ai_detected = true".to_string(),
+        ));
+    }
+    if manifest.gpu_anomaly_detected {
+        return Err(BundleError::AttestationFailed(
+            "manifest flags gpu_anomaly_detected = true".to_string(),
         ));
     }
 
@@ -425,6 +487,26 @@ pub fn verify_bundle(req: &VerifyBundleRequest) -> Result<VerificationReport, Bu
 
     // Strict production attestation checks unless --allow-dev-bundle is set.
     if !req.allow_dev_bundle {
+        let build_id = manifest
+            .build_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match build_id {
+            Some(id) if id != "UNOFFICIAL-DEV-BUILD" && id.starts_with("OFFICIAL-") => {}
+            other => {
+                return Err(BundleError::AttestationFailed(format!(
+                    "unofficial or missing build_id '{}' (production verification requires an OFFICIAL-* build; pass --allow-dev-bundle only for dev testing)",
+                    other.unwrap_or("<missing>")
+                )));
+            }
+        }
+        if manifest.build_profile.as_deref() != Some("release") {
+            return Err(BundleError::AttestationFailed(format!(
+                "non-release build_profile '{}' (production verification requires 'release'; pass --allow-dev-bundle only for dev testing)",
+                manifest.build_profile.as_deref().unwrap_or("<missing>")
+            )));
+        }
         if !manifest.lockdown_enforced {
             return Err(BundleError::AttestationFailed(
                 "lockdown_enforced is false (pass --allow-dev-bundle only for non-production test bundles)"

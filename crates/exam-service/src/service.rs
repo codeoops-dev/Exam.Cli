@@ -18,7 +18,18 @@ use crate::coordinator::{
 };
 use crate::ipc::{run_ipc_server, IpcError};
 use crate::platform::{default_platform_lockdown, DryRunLockdownProvider, LockdownProvider};
-use crate::security::{default_platform_probe, AllowAllProbe, EnvironmentProbe};
+use crate::security::{
+    default_platform_probe, AllowAllProbe, EnvironmentProbe, GpuProbe, NoopGpuProbe,
+    NvidiaSmiGpuProbe, DEFAULT_GPU_SUSTAINED_LIMIT_SECS,
+};
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_gpu_limit() -> u64 {
+    DEFAULT_GPU_SUSTAINED_LIMIT_SECS
+}
 
 /// Registered Windows Service name.
 pub const SERVICE_NAME: &str = "ExamCliService";
@@ -88,6 +99,12 @@ pub struct ServiceConfig {
     pub auto_open_source_file: bool,
     /// Whether to clear the OS clipboard when an exam starts.
     pub clear_clipboard_on_start: bool,
+    /// Whether to continuously block/clear the OS clipboard throughout a running exam.
+    #[serde(default = "default_true")]
+    pub block_clipboard_during_exam: bool,
+    /// Sustained high-GPU + high-VRAM duration (seconds) before terminating an exam (default: 1200s = 20m).
+    #[serde(default = "default_gpu_limit")]
+    pub gpu_sustained_limit_secs: u64,
     /// Scheduled exams advertised via `Request::ListExams`.
     pub scheduled_exams: Vec<ScheduledExam>,
 }
@@ -111,6 +128,8 @@ impl Default for ServiceConfig {
             enforce_anti_vm: true,
             auto_open_source_file: true,
             clear_clipboard_on_start: true,
+            block_clipboard_during_exam: true,
+            gpu_sustained_limit_secs: DEFAULT_GPU_SUSTAINED_LIMIT_SECS,
             scheduled_exams: Vec::new(),
         }
     }
@@ -173,6 +192,7 @@ impl ServiceConfig {
             self.enforce_lockdown = true;
             self.enforce_anti_vm = true;
             self.clear_clipboard_on_start = true;
+            self.block_clipboard_during_exam = true;
 
             let has_verifying_key = self
                 .token_verifying_key_base64
@@ -206,6 +226,8 @@ impl ServiceConfig {
             enforce_anti_vm: self.enforce_anti_vm,
             auto_open_source_file: self.auto_open_source_file,
             clear_clipboard_on_start: self.clear_clipboard_on_start,
+            block_clipboard_during_exam: self.block_clipboard_during_exam,
+            gpu_sustained_limit_secs: self.gpu_sustained_limit_secs,
             scheduled_exams: self.scheduled_exams.clone(),
         }
     }
@@ -239,26 +261,60 @@ pub async fn run_service_runtime_with_server(
     } else {
         Arc::new(DryRunLockdownProvider::new())
     };
-    run_service_runtime_with_providers(config, server, env_probe, lockdown, shutdown_rx).await
+    let gpu_probe: Arc<dyn GpuProbe> = if config.enforce_anti_vm {
+        Arc::new(NvidiaSmiGpuProbe)
+    } else {
+        Arc::new(NoopGpuProbe)
+    };
+    run_service_runtime_with_all_providers(
+        config,
+        server,
+        env_probe,
+        lockdown,
+        gpu_probe,
+        shutdown_rx,
+    )
+    .await
 }
 
 /// Runs the core service runtime with explicitly injected server, environment probe,
-/// and lockdown provider (ideal for deterministic integration tests).
+/// and lockdown provider (uses `NoopGpuProbe`; ideal for deterministic integration tests).
 pub async fn run_service_runtime_with_providers(
-    mut config: ServiceConfig,
+    config: ServiceConfig,
     server: Arc<dyn ExamServerClient>,
     env_probe: Arc<dyn EnvironmentProbe>,
     lockdown: Arc<dyn LockdownProvider>,
     shutdown_rx: watch::Receiver<bool>,
 ) -> Result<(), ServiceError> {
+    run_service_runtime_with_all_providers(
+        config,
+        server,
+        env_probe,
+        lockdown,
+        Arc::new(NoopGpuProbe),
+        shutdown_rx,
+    )
+    .await
+}
+
+/// Runs the core service runtime with all platform providers explicitly injected.
+pub async fn run_service_runtime_with_all_providers(
+    mut config: ServiceConfig,
+    server: Arc<dyn ExamServerClient>,
+    env_probe: Arc<dyn EnvironmentProbe>,
+    lockdown: Arc<dyn LockdownProvider>,
+    gpu_probe: Arc<dyn GpuProbe>,
+    shutdown_rx: watch::Receiver<bool>,
+) -> Result<(), ServiceError> {
     config.enforce_release_hardening()?;
     let options = config.to_coordinator_options();
-    let coordinator = Arc::new(SessionCoordinator::with_options(
+    let coordinator = Arc::new(SessionCoordinator::with_all_providers(
         &config.data_dir,
         options,
         server,
         env_probe,
         lockdown,
+        gpu_probe,
     )?);
 
     let tick = Duration::from_millis(config.timer_tick_ms.max(50));

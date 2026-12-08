@@ -158,6 +158,9 @@ pub struct SignedTokenPayload {
     pub issued_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub allow_recovery: bool,
+    /// Optional official build identifier required to run this exam token.
+    #[serde(default)]
+    pub required_build_id: Option<String>,
 }
 
 impl SignedTokenPayload {
@@ -896,6 +899,7 @@ mod tests {
             issued_at: t0 - Duration::hours(1),
             expires_at: t0 + Duration::hours(4),
             allow_recovery: true,
+            required_build_id: None,
         }
     }
 
@@ -1017,6 +1021,7 @@ mod tests {
             EnvironmentViolation::WindowsSandbox("WDAGUtilityAccount".into()),
             EnvironmentViolation::RemoteDesktop("SM_REMOTESESSION=1".into()),
             EnvironmentViolation::RemoteControlTool("AnyDesk.exe".into()),
+            EnvironmentViolation::LocalAi("ollama.exe listening on 127.0.0.1:11434".into()),
         ];
 
         for v in violations {
@@ -1516,5 +1521,59 @@ mod tests {
         let parsed: WorkspaceCheckReport =
             serde_json::from_str(&json).expect("deserialize workspace check report");
         assert_eq!(report, parsed);
+    }
+
+    #[test]
+    fn anti_cheat_audit_events_build_mismatch_and_required_build_id_compat() {
+        let t0 = sample_time();
+
+        // Backward compatibility: JSON without `required_build_id` deserializes cleanly to None
+        let mut payload = sample_signed_payload(t0);
+        let mut value = serde_json::to_value(&payload).expect("to_value");
+        value
+            .as_object_mut()
+            .expect("json object")
+            .remove("required_build_id");
+        let legacy_parsed: SignedTokenPayload =
+            serde_json::from_value(value).expect("deserialize legacy payload");
+        assert_eq!(legacy_parsed.required_build_id, None);
+
+        // Explicit `required_build_id` round-trips cleanly
+        payload.required_build_id = Some("OFFICIAL-v1.2.0-deadbeef".to_string());
+        let json = serde_json::to_string(&payload).expect("serialize with required_build_id");
+        let parsed: SignedTokenPayload =
+            serde_json::from_str(&json).expect("deserialize with required_build_id");
+        assert_eq!(
+            parsed.required_build_id.as_deref(),
+            Some("OFFICIAL-v1.2.0-deadbeef")
+        );
+
+        // BuildVersionMismatch formatting
+        let err = DomainError::BuildVersionMismatch {
+            expected: "OFFICIAL-v1.2.0".to_string(),
+            actual: "DEV-LOCAL".to_string(),
+        };
+        assert_eq!(
+            err.to_string(),
+            "build version mismatch: expected OFFICIAL-v1.2.0, actual DEV-LOCAL"
+        );
+
+        // New anti-cheat AuditEventKind variants serialize & round-trip
+        let mut session = new_pending_session(false);
+        for kind in [
+            AuditEventKind::LocalAiDetected,
+            AuditEventKind::GpuAnomalyWarning,
+            AuditEventKind::GpuAnomalyDetected,
+            AuditEventKind::ClipboardBlocked,
+        ] {
+            session.record_event(kind, Some("anti-cheat check".to_string()), t0);
+        }
+        let s_json = serde_json::to_string(&session).expect("serialize session");
+        let s_back: ExamSession = serde_json::from_str(&s_json).expect("deserialize session");
+        assert_eq!(s_back.events.len(), 5);
+        assert_eq!(s_back.events[1].kind, AuditEventKind::LocalAiDetected);
+        assert_eq!(s_back.events[2].kind, AuditEventKind::GpuAnomalyWarning);
+        assert_eq!(s_back.events[3].kind, AuditEventKind::GpuAnomalyDetected);
+        assert_eq!(s_back.events[4].kind, AuditEventKind::ClipboardBlocked);
     }
 }

@@ -126,6 +126,14 @@ pub enum AuditEventKind {
     ClipboardCleared,
     /// Verified exam grading result was recorded for the candidate.
     ResultRecorded,
+    /// Local AI inference engine or model server (e.g. Ollama, LM Studio, llama.cpp) was detected.
+    LocalAiDetected,
+    /// Sustained anomalous GPU compute/VRAM activity was detected during the exam.
+    GpuAnomalyDetected,
+    /// Initial anomalous GPU compute/VRAM warning was recorded during the exam.
+    GpuAnomalyWarning,
+    /// Clipboard operation was blocked or purged under anti-cheat policy.
+    ClipboardBlocked,
 }
 
 /// A timestamped audit log entry attached to an [`crate::ExamSession`].
